@@ -1,0 +1,35 @@
+# Push a tag like v1.2.0: the tests run, then the matching CHANGELOG section becomes the release.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Notes from the changelog
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          test "v$(node -p 'require("./package.json").version')" = "$TAG" || { echo "package.json and $TAG disagree"; exit 1; }
+          awk -v v="${TAG#v}" 'index($0, "## [" v "]") == 1 { on = 1; next } /^## \[/ || /^\[[^]]+\]: / { on = 0 } on' CHANGELOG.md > notes.md
+          test -s notes.md || { echo "no notes for $TAG in CHANGELOG.md"; exit 1; }
+          printf '\n```sh\nnpx github:%s#%s demo --open\n```\n' "$GITHUB_REPOSITORY" "$TAG" >> notes.md
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" --title "$TAG" --notes-file notes.md docs/demo.png

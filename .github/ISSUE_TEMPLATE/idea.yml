@@ -1,0 +1,8 @@
+name: Idea
+description: Something framestrip should catch, show or do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes: { label: What are you trying to do, description: An example animation helps more than a description of a feature }
+    validations: { required: true }

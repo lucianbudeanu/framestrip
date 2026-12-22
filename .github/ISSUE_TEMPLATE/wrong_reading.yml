@@ -1,0 +1,19 @@
+name: It got an animation wrong
+description: A finding that is not a bug, a bug it missed, or a strip that does not match what you see
+labels: [bug]
+body:
+  - type: input
+    id: command
+    attributes: { label: The command, placeholder: 'framestrip localhost:3000 --click "#menu"' }
+    validations: { required: true }
+  - type: textarea
+    id: page
+    attributes: { label: The page, description: A public link, or a small HTML file that shows it }
+    validations: { required: true }
+  - type: textarea
+    id: expected
+    attributes: { label: What it said, and what really happens }
+    validations: { required: true }
+  - type: input
+    id: doctor
+    attributes: { label: Output of "framestrip doctor", description: Node and browser versions }

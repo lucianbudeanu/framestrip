@@ -1,26 +1,26 @@
 # Changelog
 
-All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [semantic versioning](https://semver.org/).
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [semver](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-11-28
+## [1.0.0] - 2026-12-22
 
-The first public release of the film engine loudscene uses to finish its launch films.
+First release of framestrip. The repository was loudscene-film-kit before; that code is at the `film-kit-v0.1.0` tag.
 
 ### Added
 
-- `film-kit build`: renders a `render(t)` page frame by frame in headless Chromium, streams the frames into ffmpeg, mixes and masters the soundtrack, encodes H.264 (BT.709, CRF 17, optional `--max-mb` budget with a 2-pass fallback) and writes a contact sheet and a JSON report.
-- `film-kit stills` and `film-kit audio` for fast iteration: chosen frames as JPEGs, or the soundtrack alone.
-- The mixer: SFX cues placed on their anchors, composite `type` and `ticks` cues, music fades, sidechain ducking under the voice, EBU R128 mastering to −14 LUFS with a 4x oversampled true-peak limiter under −1 dBTP.
-- 19 sound effects synthesized by loudscene's own engine (transitions, UI, typing, drops, reveals, two sonic-logo stings), MIT licensed.
-- `film-kit vo` with pluggable voice engines: `none` (default, timings only), `command` (any local TTS program), `http` (any TTS server), `runpod` (your own serverless worker) and plugin modules. Lines that run over their `max` are sped up to fit; every line is cached.
-- Word-by-word subtitles (`browser/subs.js`), injected into every film page, timed from the voice or from the line timings.
-- `browser/preview.js`: plays a film page in a normal browser with a scrubber.
-- `film-kit screen`: smooth captures of live sites on a virtual clock, with scroll, hover, highlight and typing steps and no clicks.
-- `film-kit mix`, `film-kit sfx` and `film-kit doctor`.
-- Validation of the `FILM` object that lists every problem at once.
-- Three examples (`hello`, `numbers`, `subtitles`), a Vitest suite (WAV round-trips, cue and `FILM` parsing, loudness and sidechain on synthetic signals, voice engines against local servers, an end-to-end render) and type declarations generated from JSDoc.
+- `framestrip <url or file>` with `--click`, `--hover`, `--focus`, `--press`, `--scroll`, `--fill`, or the page load. It writes one PNG with the frames and motion curves, and a JSON report.
+- `framestrip mcp`: an MCP server on stdio with one tool, `capture_motion`, that returns the image and the measurements.
+- `framestrip demo`: a page with three broken animations, for trying it without a project.
+- A virtual clock for timers, `requestAnimationFrame`, `Date`, `performance.now`, CSS transitions, CSS animations and the Web Animations API.
+- Findings: `flicker`, `jump`, `nothing-moved`, `layout-property`, `layout-shift`, `late-response`, `reduced-motion`, `slow`.
+- `--before` for reaching a state first, `--storage-state` for pages behind a login, `--fail-on` for CI.
+- Uses the Chrome or Edge you already have, so there is no browser to download.
 
-[Unreleased]: https://github.com/budeanulucian07-max/loudscene-film-kit/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/budeanulucian07-max/loudscene-film-kit/releases/tag/v0.1.0
+### Removed
+
+- The HTML-to-video renderer, the audio mixer, the sound effects and the voice-over engines of loudscene-film-kit.
+
+[Unreleased]: https://github.com/lucianbudeanu/framestrip/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/lucianbudeanu/framestrip/releases/tag/v1.0.0

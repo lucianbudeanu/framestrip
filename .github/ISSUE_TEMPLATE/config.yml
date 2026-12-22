@@ -1,8 +1,1 @@
-blank_issues_enabled: false
-contact_links:
-  - name: Security issue
-    url: https://github.com/budeanulucian07-max/loudscene-film-kit/blob/main/SECURITY.md
-    about: Please report security problems by email, not in a public issue.
-  - name: Films made for you
-    url: https://www.loudscene.com
-    about: loudscene makes launch films from a contract address or a website.
+blank_issues_enabled: true

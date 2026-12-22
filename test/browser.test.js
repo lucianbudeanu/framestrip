@@ -1,7 +1,7 @@
 // End to end, in a real browser.
 import { installClock } from "../src/clock.js";
 import { pathToFileURL } from "node:url";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -137,4 +137,22 @@ it.concurrent("serves the tool over MCP and returns an image", async ({ expect }
     const bad = (await ask(4, "tools/call", { name: "capture_motion", arguments: { url: "package.json" } })).result;
     expect(bad.isError).toBe(true);
   } finally { child.kill(); }
+});
+
+const hasFfmpeg = spawnSync("ffprobe", ["-version"]).status === 0;
+it.concurrent.skipIf(!hasFfmpeg)("saves the motion as a 60 fps video with every frame in it", async ({ expect }) => {
+  const f = page("video", `<button id="b">go</button><div id="x" style="width:50px;height:50px;background:red"></div><script>b.onclick = () => x.animate([{ transform: "none" }, { transform: "translateX(200px)" }], { duration: 300, fill: "forwards" });</script>`);
+  const probe = (file) => JSON.parse(spawnSync("ffprobe", ["-v", "error", "-count_frames", "-show_entries", "stream=width,r_frame_rate,nb_read_frames", "-of", "json", file], { encoding: "utf8" }).stdout).streams[0];
+  const o = { browser, action: parseAction("click:#b"), viewport: [400, 300] };
+  const [a, b] = await Promise.all([framestrip(f, { ...o, video: join(dir, "a.mp4") }), framestrip(f, { ...o, video: join(dir, "b.mp4"), slow: 2 })]);
+  const one = probe(a.video), two = probe(b.video), held = 1.2 * 60;
+  expect(one).toMatchObject({ width: 800, r_frame_rate: "60/1" });
+  // 300 ms is 18 steps, plus the frame before the click and at most one after the end
+  expect(Number(one.nb_read_frames) - held).toBeGreaterThanOrEqual(19);
+  expect(Number(one.nb_read_frames) - held).toBeLessThanOrEqual(21);
+  expect(two.r_frame_rate).toBe("30/1");
+});
+
+it.concurrent("says which video names work before it starts", async ({ expect }) => {
+  await expect(framestrip("examples/demo.html", { browser, video: "clip.avi" })).rejects.toThrow(".mp4, .webm or .gif");
 });

@@ -1,0 +1,59 @@
+name: framestrip
+description: Play an animation frame by frame on a runner, keep the filmstrip, and fail the job when something flickers or jumps.
+author: Lucian Budeanu
+branding: { icon: film, color: blue }
+
+inputs:
+  url:
+    description: The page to open, for example http://localhost:3000
+    required: true
+  args:
+    description: 'The rest of the command line, for example: --click "#menu" --fail-on error'
+    default: ""
+  name:
+    description: Name of the uploaded artifact. Give each step its own when you capture more than one thing.
+    default: framestrip
+
+outputs:
+  artifact-url:
+    description: Where to download strip.png and report.json
+    value: ${{ steps.upload.outputs.artifact-url }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install framestrip
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: npx -y pnpm@10.33.0 install --prod --frozen-lockfile --silent
+    - name: Capture
+      id: capture
+      shell: bash
+      env:
+        FS_URL: ${{ inputs.url }}
+        FS_ARGS: ${{ inputs.args }}
+        FS_OUT: ${{ runner.temp }}/framestrip/${{ inputs.name }}
+      run: |
+        # xargs splits on spaces and respects quotes, and nothing in the inputs is ever run by the shell
+        args=()
+        while IFS= read -r a; do args+=("$a"); done < <(printf '%s' "$FS_ARGS" | xargs -n1 printf '%s\n')
+        [ -n "$FS_ARGS" ] || args=()
+        mkdir -p "$FS_OUT"
+        code=0
+        node "$GITHUB_ACTION_PATH/bin/framestrip.js" "$FS_URL" ${args[@]+"${args[@]}"} --out "$FS_OUT" > "$FS_OUT/output.txt" 2>&1 || code=$?
+        cat "$FS_OUT/output.txt"
+        { echo '```'; cat "$FS_OUT/output.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+        echo "dir=$FS_OUT" >> "$GITHUB_OUTPUT"
+        exit "$code"
+    - id: upload
+      if: ${{ !cancelled() && steps.capture.outputs.dir }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ steps.capture.outputs.dir }}
+        if-no-files-found: ignore
+    - if: ${{ !cancelled() && steps.upload.outputs.artifact-url }}
+      shell: bash
+      env:
+        URL: ${{ steps.upload.outputs.artifact-url }}
+      run: echo "[Download the filmstrip]($URL)" >> "$GITHUB_STEP_SUMMARY"

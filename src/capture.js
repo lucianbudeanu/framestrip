@@ -22,6 +22,7 @@ import { showAction } from "./actions.js";
  * @property {"light" | "dark"} [colorScheme]
  * @property {boolean} [reducedMotion]  emulate prefers-reduced-motion: reduce
  * @property {boolean} [shots]          default true
+ * @property {boolean} [everyFrame]     a screenshot of every step, at higher quality, for a video
  * @property {string} [storageState]    Playwright storage state (a logged-in session)
  * @property {import("playwright-core").Browser} [browser]  reuse a running browser
  */
@@ -35,6 +36,7 @@ import { showAction } from "./actions.js";
  * @property {Shot[]} shots
  * @property {import("./probe.js").ProbeData} data
  * @property {import("./analyze.js").Analysis} analysis
+ * @property {[number, number] | null} pointer  where a click or hover landed, in viewport px
  * @property {string[]} notes
  */
 
@@ -66,7 +68,7 @@ export async function capture(target, o = {}) {
     await page.evaluate(installProbe);
     await page.evaluate(() => { const w = /** @type {any} */ (window); w.__framestrip.freeze(); w.__framestrip.mark(); w.__framestripProbe.start(); });
     const wantShots = o.shots !== false;
-    const shoot = () => page.screenshot({ type: "jpeg", quality: 85, caret: "initial", animations: "allow" });
+    const shoot = () => page.screenshot({ type: "jpeg", quality: o.everyFrame ? 96 : 85, caret: "initial", animations: "allow" });
     /** @type {Shot[]} */
     const shots = wantShots ? [{ t: 0, jpeg: await shoot() }] : [];
     const nav = page.url();
@@ -84,7 +86,7 @@ export async function capture(target, o = {}) {
       }, STEP).catch(() => null);
       if (!s) throw new UserError(`the action opened another page (${page.url() === nav ? "it reloaded" : page.url()}). Capture that page's load instead: framestrip <url>`);
       // every frame early on, where most interface motion happens; sparser later
-      const every = i <= 24 ? 1 : i <= 60 ? 2 : 6;
+      const every = o.everyFrame || i <= 24 ? 1 : i <= 60 ? 2 : 6;
       if (wantShots && i % every === 0) shots.push({ t: i * STEP, jpeg: await shoot() });
       if (s.dirty || s.busy.animations || (i * STEP < 1000 && s.busy.timers)) quietFrom = i;
       if (!o.duration && (i - quietFrom) * STEP >= QUIET) { done = true; break; }
@@ -103,7 +105,7 @@ export async function capture(target, o = {}) {
         : onLoad ? { rule: "nothing-moved", level: "info", element: null, message: "nothing moves while the page loads", fix: "to see an interaction, name it: click, hover, focus, press, scroll or fill" }
         : { rule: "nothing-moved", level: "error", element: null, message: `nothing changed after ${showAction(action)}`, fix: "check the selector, and that the handler or :hover rule applies at this viewport" });
     }
-    return { url, action: showAction(action), viewport, duration: Math.round((Math.min(i, steps)) * STEP), cut, shots, data, analysis, notes };
+    return { url, action: showAction(action), viewport, duration: Math.round((Math.min(i, steps)) * STEP), cut, shots, data, analysis, pointer: run.at ?? null, notes };
   } finally {
     await ctx.close();
     if (!o.browser) await browser.close();
@@ -137,7 +139,7 @@ async function open(page, url, onLoad, settle) {
 }
 
 /** Everything that may take real time happens here, before the freeze. @param {Page} page @param {Action} a
- * @returns {Promise<{ fire: () => Promise<void>, note?: string }>} */
+ * @returns {Promise<{ fire: () => Promise<void>, at?: [number, number], note?: string }>} */
 async function prepare(page, a) {
   if (a.type === "load") return { fire: async () => {} };
   if (a.type === "press") return { fire: () => page.keyboard.press(a.key) };
@@ -155,11 +157,11 @@ async function prepare(page, a) {
   const x = box.x + box.width / 2, y = box.y + box.height / 2;
   const cover = await el.evaluate((e, [x, y]) => { const t = document.elementFromPoint(x, y); return !t || e.contains(t) || t.contains(e) ? null : `${t.tagName.toLowerCase()}${t.id ? `#${t.id}` : t.classList[0] ? `.${t.classList[0]}` : ""}`; }, [x, y]);
   const note = cover ? `"${a.selector}" is covered by ${cover}, which gets the pointer instead` : undefined;
-  if (a.type === "hover") return { note, fire: () => page.mouse.move(x, y) };
+  if (a.type === "hover") return { note, at: [x, y], fire: () => page.mouse.move(x, y) };
   // the pointer arrives first and its hover effect finishes, so only the click's own motion is captured
   await page.mouse.move(x, y);
   await page.waitForTimeout(400);
-  return { note, fire: async () => { await page.mouse.down(); await page.mouse.up(); } };
+  return { note, at: [x, y], fire: async () => { await page.mouse.down(); await page.mouse.up(); } };
 }
 
 /** @param {Page} page @param {Action} a */

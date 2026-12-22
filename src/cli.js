@@ -33,6 +33,8 @@ Options
   --full                   show the whole viewport instead of cropping to the motion
   --storage-state <file>   a Playwright storage state, for pages behind a login
   --out <dir>              where strip.png and report.json go (default .framestrip)
+  --video <file>           also save it as an .mp4, .webm or .gif at a true 60 fps (needs ffmpeg)
+  --slow <n>               slow the video down n times
   --json                   print the report as JSON
   --open                   open the strip when done
   --fail-on error|warn     exit 1 when a finding is at least this bad, for CI
@@ -59,7 +61,7 @@ async function run(argv) {
     options: {
       click: str, hover: str, focus: str, press: str, scroll: str, fill: str, before: { type: "string", multiple: true },
       frames: str, duration: str, max: str, viewport: str, dark: bool, "reduced-motion": bool, full: bool, "storage-state": str,
-      out: str, json: bool, open: bool, "fail-on": str, help: { type: "boolean", short: "h" }, version: { type: "boolean", short: "v" },
+      out: str, video: str, slow: str, json: bool, open: bool, "fail-on": str, help: { type: "boolean", short: "h" }, version: { type: "boolean", short: "v" },
     },
   });
   if (v.version) { console.log(version); return 0; }
@@ -94,9 +96,10 @@ async function run(argv) {
   const r = await framestrip(demo ? DEMO : target, {
     action, before: v.before?.map(parseAction), viewport, frames: num(v.frames, "frames", 2, 16), duration: num(v.duration, "duration", 50, 30000), max: num(v.max, "max", 50, 30000),
     colorScheme: v.dark ? "dark" : "light", checkReduced: v["reduced-motion"], full: v.full, storageState: v["storage-state"], out: v.out ?? ".framestrip",
+    video: v.video, slow: num(v.slow, "slow", 1, 20),
   });
   if (v.json) console.log(JSON.stringify(r.report, null, 2));
-  else console.log(`${r.text}\n\n${r.files?.strip}\n${r.files?.report}`);
+  else console.log(`${r.text}\n\n${r.files?.strip}\n${r.files?.report}${r.video ? `\n${r.video}` : ""}`);
   if (v.open && r.files) openFile(r.files.strip);
   const bad = r.report.findings.some((f) => f.level === "error" || (level === "warn" && f.level === "warn"));
   return level && bad ? 1 : 0;

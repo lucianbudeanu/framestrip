@@ -1,0 +1,14 @@
+name: Using it at work
+description: You want framestrip in a team or a product, and something is missing for that
+labels: [commercial use]
+body:
+  - type: textarea
+    id: case
+    attributes: { label: What would you use it for, description: "For example: checking a design system on every pull request, or filming your app for release notes" }
+    validations: { required: true }
+  - type: textarea
+    id: missing
+    attributes: { label: What is missing today }
+  - type: input
+    id: today
+    attributes: { label: What do you use now, description: A tool, a person who checks by hand, or nothing }

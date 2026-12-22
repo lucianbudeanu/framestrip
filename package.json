@@ -1,6 +1,6 @@
 {
   "name": "framestrip",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "See a web animation as one image. framestrip freezes a page's clock, plays a click, hover or page load frame by frame, and gives you (or your coding agent) a filmstrip, the measured motion and what is wrong with it. CLI and MCP server.",
   "type": "module",
   "license": "MIT",

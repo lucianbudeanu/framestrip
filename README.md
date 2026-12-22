@@ -91,6 +91,31 @@ Then ask for something like *"open the menu on localhost:3000 with framestrip an
 
 It also reports what is not a bug: the start, end, easing, distance and overshoot of everything that changed. Movement made by GSAP or your own `requestAnimationFrame` loop is measured from the page, so it shows up too.
 
+## Save it as a video
+
+```sh
+npx github:lucianbudeanu/framestrip localhost:3000 --click "#menu" --video menu.mp4
+```
+
+<p align="center"><img src="docs/demo.gif" width="560" alt="The demo page three times slower: the panel opens, the toast blinks, and the card slides up and then snaps back down"></p>
+
+Time stands still between frames, so the clip is an even 60 fps even if the laptop was not. `--slow 3` makes it three times slower, like the one above, and a name ending in `.gif` or `.webm` works too. This part needs [ffmpeg](https://ffmpeg.org/download.html).
+
+loudscene's [ShipFilm](https://www.loudscene.com/shipfilm), which I also make, films live apps with it.
+
+## On every pull request
+
+```yaml
+- run: npm start &
+- run: npx -y wait-on http://localhost:3000
+- uses: lucianbudeanu/framestrip@v1.2.0
+  with:
+    url: http://localhost:3000
+    args: --click "#menu" --fail-on error
+```
+
+The findings go in the job summary and the strip is kept as an artifact. `--fail-on error` stops the merge when something flickers or jumps. Visual regression tools usually pause animations before they take the screenshot, so this covers the part they skip.
+
 ## How is this different from a recording?
 
 | | Screenshot | Screen recording | framestrip |
@@ -163,9 +188,11 @@ const { report, png } = await framestrip("http://localhost:3000", { action: pars
 - [ ] `framestrip compare`: two versions of a page, on one timeline
 - [ ] Scroll as a gesture, for scroll-driven animations
 - [ ] An npm package, for a shorter command
-- [ ] A GitHub Action that posts the strip on a pull request
+- [ ] Saved baselines, so a pull request shows only the motion that changed
 
 Issues marked [good first issue](https://github.com/lucianbudeanu/framestrip/labels/good%20first%20issue) are small and have the files to change listed.
+
+All of this is free and stays MIT. If you want it for a team and something is missing, [say what](https://github.com/lucianbudeanu/framestrip/issues/new?template=at_work.yml): that decides what gets built next.
 
 ## Contributing
 

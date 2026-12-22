@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { capture } from "./capture.js";
 import { launch } from "./browser.js";
 import { renderStrip } from "./strip.js";
+import { checkVideoName, writeVideo } from "./video.js";
 
 /** @typedef {import("./capture.js").Capture} Capture */
 /** @typedef {import("./capture.js").CaptureOptions} CaptureOptions */
@@ -26,14 +27,15 @@ import { renderStrip } from "./strip.js";
 /**
  * The whole thing: capture, analyse, draw. Writes strip.png and report.json when `out` is given.
  * @param {string} target  a URL or an .html file
- * @param {CaptureOptions & { out?: string | null, frames?: number, full?: boolean, checkReduced?: boolean }} [o]
- * @returns {Promise<{ report: Report, png: Buffer, text: string, files: { strip: string, report: string } | null }>}
+ * @param {CaptureOptions & { out?: string | null, frames?: number, full?: boolean, checkReduced?: boolean, video?: string, slow?: number }} [o]  video: also write the frames as a clip; slow: 4 = four times slower
+ * @returns {Promise<{ report: Report, png: Buffer, text: string, files: { strip: string, report: string } | null, video: string | null }>}
  */
 export async function framestrip(target, o = {}) {
-  const { out = null, frames, full, checkReduced, ...opts } = o;
+  const { out = null, frames, full, checkReduced, video, slow, ...opts } = o;
+  if (video) checkVideoName(video);
   const browser = opts.browser ?? (await launch()).browser;
   try {
-    const c = await capture(target, { ...opts, browser });
+    const c = await capture(target, { ...opts, browser, everyFrame: !!video });
     if (checkReduced && !opts.reducedMotion) {
       const r = await capture(target, { ...opts, browser, reducedMotion: true, shots: false });
       const still = r.analysis.motions.filter(moves);
@@ -49,7 +51,8 @@ export async function framestrip(target, o = {}) {
       writeFileSync(files.strip, png);
       writeFileSync(files.report, JSON.stringify(report, null, 2) + "\n");
     }
-    return { report, png, text: summary(report), files };
+    const clip = video ? await writeVideo(c.shots.filter((s) => opts.duration || s.t <= c.analysis.end + 1000 / 60).map((s) => s.jpeg), video, { slow }) : null;
+    return { report, png, text: summary(report), files, video: clip };
   } finally {
     if (!opts.browser) await browser.close();
   }

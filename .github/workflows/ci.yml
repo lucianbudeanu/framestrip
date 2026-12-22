@@ -8,6 +8,7 @@ on:
   pull_request:
   schedule:
     - cron: "17 6 * * 1"
+  workflow_dispatch:
   workflow_call:
 
 permissions:
@@ -25,11 +26,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
+        # macOS runners can queue for longer than the job takes, so they only run in the weekly check
+        os: ${{ github.event_name == 'schedule' && fromJSON('["ubuntu-latest", "macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
         node: [20, 22, 24]
         include:
           - { os: windows-latest, node: 24 }
-          - { os: macos-latest, node: 24 }
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -38,6 +39,8 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - if: runner.os == 'Linux' && matrix.node == 24
+        run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg # for the --video test, skipped elsewhere
       # no browser download: the runner's own Chrome, like on a user's machine
       - run: node bin/framestrip.js doctor
       - run: pnpm typecheck
@@ -49,6 +52,23 @@ jobs:
           path: .framestrip/
           include-hidden-files: true
           retention-days: 7
+
+  action:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - name: The fixed demo passes
+        uses: ./
+        with: { url: "file://${{ github.workspace }}/examples/demo.html?fixed", args: '--click "#open" --fail-on error', name: action-fixed }
+      - name: The broken demo fails
+        id: broken
+        continue-on-error: true
+        uses: ./
+        with: { url: examples/demo.html, args: '--click "#open" --fail-on error', name: action-broken }
+      - run: test "${{ steps.broken.outcome }}" = failure && test -s "$RUNNER_TEMP/framestrip/action-broken/strip.png"
 
   audit:
     runs-on: ubuntu-latest

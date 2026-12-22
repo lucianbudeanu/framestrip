@@ -9,6 +9,7 @@
  * @property {number | null} parent     the nearest ancestor that also changed
  * @property {([number, number, number, number] | null)[]} boxes   x, y, w, h in viewport px
  * @property {(number | null)[]} opacity
+ * @property {number[]} [swapped]       samples in which its own text or children were replaced
  * @property {(number | null)[]} [angle]   degrees, for elements whose transform is animated by the browser
  */
 /** @typedef {Omit<import("./clock.js").AnimationRecord, "el" | "end"> & { track: number | null, label: string, end: number | null }} Anim */
@@ -33,7 +34,7 @@ export function installProbe() {
     return `${tag}${cls}${nth}${text && text.length <= 24 ? ` "${text}"` : ""}`;
   };
 
-  /** @typedef {{ el: Element, boxes: Track["boxes"], opacity: (number | null)[], angle: (number | null)[], changed: boolean }} Raw */
+  /** @typedef {{ el: Element, boxes: Track["boxes"], opacity: (number | null)[], angle: (number | null)[], swapped: number[], changed: boolean }} Raw */
   /** @type {Map<Element, Raw>} */
   const raws = new Map();
   /** @type {number[]} */
@@ -43,6 +44,10 @@ export function installProbe() {
   let shifts = [];
   /** @type {PerformanceObserver | null} */
   let po = null;
+  /** @type {Set<Node | null>} */
+  const swapped = new Set();
+  const noteSwaps = (/** @type {MutationRecord[]} */ list) => { for (const m of list) swapped.add(m.type === "characterData" ? m.target.parentNode : m.target); };
+  const mo = new MutationObserver(noteSwaps);
 
   /** Rotation in the page's plane, from the computed transform and rotate. @param {CSSStyleDeclaration} cs */
   const angleOf = (cs) => {
@@ -55,6 +60,7 @@ export function installProbe() {
     clock.adopt();
     const i = times.length;
     times.push(clock.elapsed());
+    noteSwaps(mo.takeRecords());
     let n = 0, dirty = false;
     const loops = clock.looping();
     const turning = new Set(clock.records.filter((/** @type {any} */ r) => !r.pseudo && r.properties.some((/** @type {string} */ p) => p === "transform" || p === "rotate")).map((/** @type {any} */ r) => r.el));
@@ -67,7 +73,7 @@ export function installProbe() {
       let t = raws.get(el);
       if (!t) {
         if (!shown && i > 0) continue;
-        t = { el, boxes: Array(i).fill(null), opacity: Array(i).fill(null), angle: [], changed: false };
+        t = { el, boxes: Array(i).fill(null), opacity: Array(i).fill(null), angle: [], swapped: [], changed: false };
         raws.set(el, t);
       }
       /** @type {[number, number, number, number] | null} */
@@ -88,6 +94,8 @@ export function installProbe() {
       t.boxes[i] = null;
       t.opacity[i] = null;
     }
+    for (const el of swapped) raws.get(/** @type {Element} */ (el))?.swapped.push(i);
+    swapped.clear();
     return dirty;
   };
 
@@ -97,6 +105,8 @@ export function installProbe() {
       raws.clear();
       times.length = 0;
       shifts = [];
+      swapped.clear();
+      mo.observe(document, { subtree: true, childList: true, characterData: true });
       try {
         po?.disconnect();
         po = new PerformanceObserver((l) => shifts.push(...l.getEntries()));
@@ -108,13 +118,14 @@ export function installProbe() {
     /** @returns {ProbeData} */
     finish() {
       if (po) shifts.push(...po.takeRecords());
+      mo.disconnect();
       const animated = new Set(clock.records.map((/** @type {any} */ r) => r.el));
       const kept = [...raws.values()].filter((t) => t.changed || animated.has(t.el));
       const ids = new Map(kept.map((t, id) => [t.el, id]));
       const tracks = kept.map((t, id) => {
         let p = t.el.parentElement;
         while (p && !ids.has(p)) p = p.parentElement;
-        return { id, label: label(t.el), parent: p ? ids.get(p) ?? null : null, boxes: t.boxes, opacity: t.opacity, ...(t.angle.length ? { angle: times.map((_, i) => t.angle[i] ?? null) } : {}) };
+        return { id, label: label(t.el), parent: p ? ids.get(p) ?? null : null, boxes: t.boxes, opacity: t.opacity, ...(t.swapped.length ? { swapped: t.swapped } : {}), ...(t.angle.length ? { angle: times.map((_, i) => t.angle[i] ?? null) } : {}) };
       });
       return {
         times, tracks, truncated,

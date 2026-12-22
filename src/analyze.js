@@ -49,7 +49,9 @@ export function isCarried(c, p) {
     if (!a || !b) continue;
     seen++;
     const o = [a[0] - b[0], a[1] - b[1], a[2], a[3]];
-    const r = b[2] > 0 && b[3] > 0 ? [(a[0] - b[0]) / b[2], (a[1] - b[1]) / b[3], a[2] / b[2], a[3] / b[3]] : [0, 0, 0, 0];
+    // a parent without a size (a portal's wrapper, for example) cannot scale anything
+    if (!(b[2] > 0 && b[3] > 0)) scaled = false;
+    const r = scaled ? [(a[0] - b[0]) / b[2], (a[1] - b[1]) / b[3], a[2] / b[2], a[3] / b[3]] : [0, 0, 0, 0];
     off ??= o;
     rel ??= r;
     const o0 = off, r0 = rel;
@@ -223,6 +225,7 @@ function findJump(t, times, own, step) {
   if (moving < 4 || worst < 12) return null;
   const near = Math.max(d[i - 1] ?? 0, d[i + 1] ?? 0);
   if (worst < total * 0.3 || worst < near * 3) return null;
+  if (t.swapped?.includes(i)) return null; // a rolling digit: new content takes over where the old one ended
   const ended = own.find((a) => a.end !== null && Math.abs(times[i] - a.end) <= 1.5 * step);
   const began = own.find((a) => a.delay > 0 && Math.abs(times[i] - (a.start + a.delay)) <= 1.5 * step);
   return { rule: "jump", level: "error", element: t.label, message: `moves ${px(worst)} in a single frame at ${ms(times[i])}`,

@@ -67,6 +67,21 @@ it.concurrent("holds a short animation that starts between two steps", async ({ 
   }
 });
 
+it.concurrent("reports a slide inside a wrapper without height, like a React portal", async ({ expect }) => {
+  const f = page("portal", `<style>#s{position:fixed;right:0;top:0;width:200px;height:300px;transition:translate .2s,opacity .2s;@starting-style{translate:40px;opacity:0}}</style><button id="b">x</button><script>
+    b.onclick = () => { const w = document.createElement("div"); w.id = "portal"; w.innerHTML = '<div id="s">sheet</div>'; document.body.append(w); };</script>`);
+  const m = (await capture(f, { browser, action: parseAction("click:#b"), shots: false })).analysis.motions.find((m) => m.element === "#s");
+  expect(m.channels.map((c) => c.name)).toEqual(["x", "opacity"]);
+});
+
+it.concurrent("a digit that rolls and is swapped at the end is not a jump, the same roll without the swap is", async ({ expect }) => {
+  const roll = (name, swap) => page(name, `<style>#d{display:inline-block;font-size:30px}</style><button id="b">x</button><p><span id="d">1</span></p><script>
+    b.onclick = () => { d.animate([{ transform: "none" }, { transform: "translateY(-40px)" }], 300).onfinish = () => { ${swap ? 'd.textContent = "2";' : ""} }; };</script>`);
+  const run = async (f) => (await capture(f, { browser, action: parseAction("click:#b"), shots: false })).analysis.findings.map((x) => x.rule);
+  expect(await run(roll("roll-swap", true))).toEqual([]);
+  expect(await run(roll("roll-bug", false))).toEqual(["jump"]);
+});
+
 it.concurrent("captures the page load from time zero, and loops do not hold it open", async ({ expect }) => {
   const f = page("load", `<style>h1{animation:up .3s both}@keyframes up{from{opacity:0;translate:0 30px}}i{display:block;width:20px;height:20px;animation:s 1s linear infinite}@keyframes s{to{rotate:360deg}}</style><h1>Title</h1><i></i>`);
   const r = await capture(f, { browser, shots: false });

@@ -1,4 +1,5 @@
-# Push a tag like v1.2.0: the tests run, then the matching CHANGELOG section becomes the release.
+# Push a tag like v1.2.0: the tests run, the matching CHANGELOG section becomes the release with the
+# MCP bundle attached, and the new version is listed in the MCP Registry.
 name: Release
 
 on:
@@ -20,6 +21,9 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
       - name: Notes from the changelog
         env:
           TAG: ${{ github.ref_name }}
@@ -28,8 +32,40 @@ jobs:
           awk -v v="${TAG#v}" 'index($0, "## [" v "]") == 1 { on = 1; next } /^## \[/ || /^\[[^]]+\]: / { on = 0 } on' CHANGELOG.md > notes.md
           test -s notes.md || { echo "no notes for $TAG in CHANGELOG.md"; exit 1; }
           printf '\n```sh\nnpx github:%s#%s demo --open\n```\n' "$GITHUB_REPOSITORY" "$TAG" >> notes.md
+      - name: Build the bundle and check that it answers
+        run: |
+          node scripts/bundle.js
+          (echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}'; sleep 5) | node dist/bundle/bin/framestrip.js mcp | grep '"name":"framestrip"'
+      - uses: actions/upload-artifact@v7
+        with: { name: registry-entry, path: dist/server.json, retention-days: 7 }
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" --title "$TAG" --notes-file notes.md docs/demo.png
+        run: gh release create "$TAG" --title "$TAG" --notes-file notes.md docs/demo.png dist/framestrip.mcpb
+
+  registry:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      id-token: write # signs in to the registry as this repository, no secret needed
+    env:
+      PUBLISHER: v1.8.41
+    steps:
+      - uses: actions/download-artifact@v7
+        with: { name: registry-entry }
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - name: Get mcp-publisher and verify its signature
+        run: |
+          set -euo pipefail
+          file=mcp-publisher_linux_amd64.tar.gz
+          base="https://github.com/modelcontextprotocol/registry/releases/download/$PUBLISHER"
+          curl -fsSL -o "$file" "$base/$file"
+          curl -fsSL -o "$file.sigstore.json" "$base/$file.sigstore.json"
+          cosign verify-blob --bundle "$file.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/$PUBLISHER" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com "$file"
+          tar xzf "$file" mcp-publisher
+      - run: ./mcp-publisher login github-oidc
+      - run: ./mcp-publisher publish

@@ -70,6 +70,8 @@ claude mcp add framestrip -- npx -y github:lucianbudeanu/framestrip mcp
 }
 ```
 
+If your client installs `.mcpb` bundles, there is one on the [latest release](https://github.com/lucianbudeanu/framestrip/releases/latest), and no git is needed for it.
+
 On Windows, use `"command": "cmd"` and put `"/c", "npx"` in front of the arguments.
 
 Then ask for something like *"open the menu on localhost:3000 with framestrip and fix whatever looks off"*. The server has one tool, `capture_motion`. It returns the strip as an image and the measurements as text, so the agent can see the bug, change the CSS and check again.

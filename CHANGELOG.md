@@ -4,6 +4,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-22
+
+### Added
+
+- `framestrip.mcpb` on every release: the MCP server with its dependencies in one file, for clients that install bundles. It still needs Chrome or Edge.
+- An entry in the MCP Registry, `io.github.lucianbudeanu/framestrip`.
+
+### Fixed
+
+- Movement was left out for elements inside a wrapper with no height, which is how many React libraries mount dialogs and side panels. Only the fade was reported.
+- Rolling digits that swap their text when the animation ends were reported as a `jump`.
+
 ## [1.0.0] - 2026-12-22
 
 First release of framestrip. The repository was loudscene-film-kit before; that code is at the `film-kit-v0.1.0` tag.
@@ -22,5 +34,6 @@ First release of framestrip. The repository was loudscene-film-kit before; that 
 
 - The HTML-to-video renderer, the audio mixer, the sound effects and the voice-over engines of loudscene-film-kit.
 
-[Unreleased]: https://github.com/lucianbudeanu/framestrip/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/lucianbudeanu/framestrip/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/lucianbudeanu/framestrip/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/lucianbudeanu/framestrip/releases/tag/v1.0.0

@@ -1,64 +1,16 @@
-// Shared test helpers: synthetic signals and capability checks.
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { hasFfmpeg } from "../src/ffmpeg.js";
+import { STEP } from "../src/capture.js";
 
-export const SR = 48000;
-export const FFMPEG = hasFfmpeg();
-
-/** A fresh temp folder and its cleanup. */
-export function tempDir(prefix = "film-kit-test-") {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
-  return { dir, done: () => rmSync(dir, { recursive: true, force: true }) };
+/** Builds probe data by hand: `fn(ms)` gives each element's box and opacity. */
+export function samples(elements, { ms = 500, animations = [], shift = 0 } = {}) {
+  const times = Array.from({ length: Math.round(ms / STEP) + 1 }, (_, i) => i * STEP);
+  return {
+    times, truncated: false, scrollDriven: 0, shift: { score: shift, sources: [] },
+    tracks: elements.map((e, id) => {
+      const at = times.map((t) => e.at(t));
+      return { id, label: e.label, parent: e.parent ?? null, boxes: at.map((v) => v && [v.x ?? 0, v.y ?? 0, v.w ?? 100, v.h ?? 40]), opacity: at.map((v) => v && (v.o ?? 1)), ...(at.some((v) => v?.a !== undefined) ? { angle: at.map((v) => v?.a ?? null) } : {}) };
+    }),
+    animations: animations.map((a, id) => ({ id, label: elements[a.track]?.label ?? "", pseudo: "", kind: "css-animation", name: "a", properties: ["transform"], start: 0, delay: 0, duration: 300, end: 300, iterations: 1, easing: "ease", ...a })),
+  };
 }
-
-/**
- * A stereo sine.
- * @param {number} hz
- * @param {number} seconds
- * @param {number} [amp]
- * @param {(t: number) => number} [env]  gain over time
- */
-export function sine(hz, seconds, amp = 0.5, env = () => 1) {
-  const n = Math.round(seconds * SR), L = new Float32Array(n), R = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    const t = i / SR, v = amp * env(t) * Math.sin(2 * Math.PI * hz * t);
-    L[i] = v;
-    R[i] = v;
-  }
-  return { L, R };
-}
-
-/**
- * Amplitude of one frequency in a window of a signal (Goertzel), as a linear peak estimate.
- * @param {Float32Array} x
- * @param {number} hz
- * @param {number} t0
- * @param {number} t1
- */
-export function toneLevel(x, hz, t0, t1) {
-  const a = Math.round(t0 * SR), b = Math.min(x.length, Math.round(t1 * SR)), n = b - a;
-  const w = (2 * Math.PI * hz) / SR, c = 2 * Math.cos(w);
-  let s1 = 0, s2 = 0;
-  for (let i = a; i < b; i++) {
-    const s = x[i] + c * s1 - s2;
-    s2 = s1;
-    s1 = s;
-  }
-  const power = s1 * s1 + s2 * s2 - c * s1 * s2;
-  return (2 * Math.sqrt(Math.max(0, power))) / n;
-}
-
-/**
- * RMS of a window.
- * @param {Float32Array} x
- * @param {number} t0
- * @param {number} t1
- */
-export function rms(x, t0, t1) {
-  const a = Math.round(t0 * SR), b = Math.min(x.length, Math.round(t1 * SR));
-  let s = 0;
-  for (let i = a; i < b; i++) s += x[i] * x[i];
-  return Math.sqrt(s / Math.max(1, b - a));
-}
+export const ramp = (t, from, to, t0 = 0, t1 = 300) => from + (to - from) * Math.min(1, Math.max(0, (t - t0) / (t1 - t0)));
+export const rules = (a) => a.findings.map((f) => f.rule);

@@ -13,5 +13,5 @@
     "skipLibCheck": true,
     "resolveJsonModule": true
   },
-  "include": ["src", "bin", "test", "scripts", "vitest.config.js"]
+  "include": ["src", "bin"]
 }

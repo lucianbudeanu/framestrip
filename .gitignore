@@ -1,21 +1,12 @@
 node_modules/
 types/
-coverage/
+.framestrip/
 *.log
 .DS_Store
 Thumbs.db
 
-# render output
-*.mp4
-!docs/*.mp4
-*-sheet.jpg
-*-report.json
-*.work/
-stills/
-.film-kit-cache/
-examples/**/*.wav
-examples/**/vo/
-
-# local env and secrets
+# local env, sessions and secrets
 .env
 .env.*
+auth.json
+*storage-state*.json

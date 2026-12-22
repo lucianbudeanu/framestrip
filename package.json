@@ -1,80 +1,37 @@
 {
-  "name": "loudscene-film-kit",
-  "version": "0.1.0",
-  "description": "Turn a render(t) web page into a finished film: frame-exact capture with Chromium, a mixed and mastered soundtrack (music, SFX cues, voice at -14 LUFS), word-timed subtitles, an MP4 and a contact sheet. The open-source film engine behind loudscene.",
+  "name": "framestrip",
+  "version": "1.0.0",
+  "description": "See a web animation as one image. framestrip freezes a page's clock, plays a click, hover or page load frame by frame, and gives you (or your coding agent) a filmstrip, the measured motion and what is wrong with it. CLI and MCP server.",
   "type": "module",
   "license": "MIT",
-  "author": "loudscene (built by Nextry) <https://www.loudscene.com>",
-  "homepage": "https://github.com/budeanulucian07-max/loudscene-film-kit#readme",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/budeanulucian07-max/loudscene-film-kit.git"
-  },
-  "bugs": {
-    "url": "https://github.com/budeanulucian07-max/loudscene-film-kit/issues"
-  },
-  "keywords": [
-    "video",
-    "motion-graphics",
-    "html-to-video",
-    "render",
-    "ffmpeg",
-    "playwright",
-    "chromium",
-    "headless",
-    "deterministic",
-    "loudness",
-    "ebu-r128",
-    "subtitles",
-    "voice-over",
-    "sound-effects",
-    "launch-film",
-    "loudscene"
-  ],
-  "bin": {
-    "film-kit": "./bin/film-kit.js"
-  },
+  "author": "Lucian Budeanu <https://github.com/lucianbudeanu>",
+  "homepage": "https://github.com/lucianbudeanu/framestrip#readme",
+  "repository": { "type": "git", "url": "git+https://github.com/lucianbudeanu/framestrip.git" },
+  "bugs": { "url": "https://github.com/lucianbudeanu/framestrip/issues" },
+  "keywords": ["mcp", "mcp-server", "animation", "css-animation", "web-animations", "filmstrip", "playwright", "ai-agents", "claude-code", "cursor", "frontend", "devtools", "testing", "motion", "layout-shift"],
+  "bin": { "framestrip": "./bin/framestrip.js" },
   "exports": {
-    ".": {
-      "types": "./types/index.d.ts",
-      "default": "./src/index.js"
-    },
-    "./subs.js": "./browser/subs.js",
-    "./preview.js": "./browser/preview.js",
-    "./sfx/index.json": "./sfx/index.json",
+    ".": { "types": "./types/index.d.ts", "default": "./src/index.js" },
     "./package.json": "./package.json"
   },
   "types": "./types/index.d.ts",
-  "files": [
-    "bin",
-    "src",
-    "browser",
-    "sfx/*.wav",
-    "sfx/index.json",
-    "sfx/README.md",
-    "types",
-    "README.md",
-    "LICENSE",
-    "CHANGELOG.md"
-  ],
-  "engines": {
-    "node": ">=20.11"
-  },
+  "files": ["bin", "src", "examples", "types", "README.md", "LICENSE", "CHANGELOG.md"],
+  "engines": { "node": ">=20.11" },
   "packageManager": "pnpm@10.33.0",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "test:watch": "vitest",
     "build": "tsc -p tsconfig.build.json",
-    "examples": "node scripts/render-examples.js",
     "prepublishOnly": "pnpm run typecheck && pnpm run test && pnpm run build"
   },
   "dependencies": {
-    "playwright-core": "^1.65.1"
+    "@modelcontextprotocol/server": "^2.6.0",
+    "playwright-core": "^1.66.1",
+    "zod": "^4.2.0"
   },
   "devDependencies": {
     "@types/node": "^22.20.0",
     "typescript": "~6.0.3",
-    "vitest": "^5.1.0"
+    "vitest": "^5.1.2"
   }
 }

@@ -57,6 +57,10 @@ group("what looks wrong", () => {
     expect(rules(a)).toEqual(["layout-property"]);
     expect(a.findings[0].message).toMatch(/1 other element gets pushed/);
     expect(a.motions.find((m) => m.element === "footer").driver).toBe("layout");
+    // the advice must not send people to another property this rule reports
+    const advised = a.findings[0].fix.match(/[a-z]+(-[a-z]+)+|transform/g);
+    expect(advised).toContain("transform");
+    expect(advised.filter(isLayoutProperty)).toEqual([]);
   });
   it("late-response and slow need an interaction", () => {
     const d = samples([{ label: "#m", at: (t) => ({ y: ramp(t, 0, 50, 250, 1500) }) }], { ms: 1700 });

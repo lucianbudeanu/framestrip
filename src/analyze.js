@@ -200,7 +200,7 @@ export function analyze(data, o = {}) {
     if (!changed) continue;
     const pushed = motions.filter((q) => q.driver === "layout").length;
     findings.push({ rule: "layout-property", level: "warn", element: m.element, message: `animates ${props.join(", ")}, so the browser redoes layout on every frame${pushed ? ` and ${pushed} other element${pushed > 1 ? "s get" : " gets"} pushed` : ""}`,
-      fix: props.some((p) => /height|block-size/.test(p)) ? "animate transform or clip-path, or grid-template-rows if the content below has to move" : "animate transform instead" });
+      fix: props.some((p) => /height|block-?size|grid/i.test(p)) ? `animate transform or clip-path${pushed ? "; if the content below has to slide along, this is the cost, so keep it short" : ""}` : "animate transform instead" });
   }
   if (data.shift.score > 0.1) findings.push({ rule: "layout-shift", level: "warn", element: data.shift.sources[0] ?? null, message: `layout shift score ${data.shift.score.toFixed(2)} (over 0.1 counts as poor)${data.shift.sources.length ? `: ${data.shift.sources.join(", ")}` : ""}`, fix: "reserve the space up front, or take the new element out of the flow" });
   if (o.interaction && start !== null && start > 100) findings.push({ rule: "late-response", level: "warn", element: active[0]?.element ?? null, message: `nothing changes for ${ms(start)} after the action`, fix: "start some feedback within 100 ms, even if the main motion waits" });

@@ -44,6 +44,7 @@ export function installClock(opts) {
   let epoch = 0; // Date.now() at virtual now = 0
   let origin = 0; // virtual now at freeze
   let nextId = 1;
+  let markId = 0; // timers from here on were set after the action
   /** @typedef {{ id: number, at: number, fn: any, args: any[], every?: number, handle?: number }} Timer */
   /** @type {Map<number, Timer>} */
   const timers = new Map();
@@ -206,6 +207,7 @@ export function installClock(opts) {
     elapsed: () => now - origin,
     /** Re-bases "0 ms": called right before the action. What is already running keeps its record. */
     mark() {
+      markId = nextId;
       const shift = now - origin;
       origin = now;
       const live = document.getAnimations().map((a) => held.get(a)).filter((h) => h && !h.done).map((h) => /** @type {Held} */ (h).rec);
@@ -214,10 +216,11 @@ export function installClock(opts) {
     },
     /** Elements moved by a loop: they never settle, so they do not hold the capture open. */
     looping: () => document.getAnimations().filter((a) => held.get(a)?.rec.end === Infinity).map((a) => /** @type {KeyframeEffect} */ (a.effect).target),
-    /** Finite animations still running, and timers due within `ms`. */
-    busy: (/** @type {number} */ ms) => ({
+    /** Finite animations still running, timers due within `ms`, and timers the action set that are due within `late`. */
+    busy: (/** @type {number} */ ms, /** @type {number} */ late) => ({
       animations: document.getAnimations().filter((a) => { const h = held.get(a); return h && !h.done && Number.isFinite(h.rec.end); }).length,
       timers: [...timers.values()].filter((t) => t.every === undefined && t.at <= now + ms).length,
+      late: [...timers.values()].filter((t) => t.every === undefined && t.id >= markId && t.at <= now + late).length,
     }),
   };
   if (opts.frozen) w.__framestrip.freeze();

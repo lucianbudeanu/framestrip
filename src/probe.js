@@ -10,10 +10,14 @@
  * @property {([number, number, number, number] | null)[]} boxes   x, y, w, h in viewport px
  * @property {(number | null)[]} opacity
  * @property {number[]} [swapped]       samples in which its own text or children were replaced
+ * @property {number[]} [unseen]        samples in which it changed and nobody could tell: clipped, off screen or transparent before and after, or an endless strip starting over on a copy
+ * @property {number[]} [still]         samples in which it changed but the picture did not, see picture.js
+ * @property {Record<string, number>} [scripted]   inline style properties a script rewrote, and in how many samples
  * @property {(number | null)[]} [angle]   degrees, for elements whose transform is animated by the browser
  */
+/** One layout shift: `top` is the highest edge that moved. @typedef {{ value: number, sample: number, top: number, sources: string[], tracks: number[], still?: boolean }} Shift */
 /** @typedef {Omit<import("./clock.js").AnimationRecord, "el" | "end"> & { track: number | null, label: string, end: number | null }} Anim */
-/** @typedef {{ times: number[], tracks: Track[], animations: Anim[], shift: { score: number, sources: string[] }, truncated: boolean, scrollDriven: number }} ProbeData */
+/** @typedef {{ times: number[], tracks: Track[], animations: Anim[], shift: { score: number, sources: string[], entries?: Shift[] }, truncated: boolean, scrollDriven: number }} ProbeData */
 
 export function installProbe() {
   const w = /** @type {any} */ (window);
@@ -34,7 +38,7 @@ export function installProbe() {
     return `${tag}${cls}${nth}${text && text.length <= 24 ? ` "${text}"` : ""}`;
   };
 
-  /** @typedef {{ el: Element, boxes: Track["boxes"], opacity: (number | null)[], angle: (number | null)[], swapped: number[], changed: boolean }} Raw */
+  /** @typedef {{ el: Element, boxes: Track["boxes"], opacity: (number | null)[], angle: (number | null)[], swapped: number[], unseen: number[], scripted: Record<string, number>, inline: Record<string, string>, changed: boolean }} Raw */
   /** @type {Map<Element, Raw>} */
   const raws = new Map();
   /** @type {number[]} */
@@ -46,8 +50,73 @@ export function installProbe() {
   let po = null;
   /** @type {Set<Node | null>} */
   const swapped = new Set();
-  const noteSwaps = (/** @type {MutationRecord[]} */ list) => { for (const m of list) swapped.add(m.type === "characterData" ? m.target.parentNode : m.target); };
+  /** @type {Set<Node>} */
+  const styled = new Set();
+  const noteSwaps = (/** @type {MutationRecord[]} */ list) => { for (const m of list) if (m.type === "attributes") styled.add(m.target); else swapped.add(m.type === "characterData" ? m.target.parentNode : m.target); };
   const mo = new MutationObserver(noteSwaps);
+  const noteShifts = (/** @type {any[]} */ list) => { for (const e of list) shifts.push({ e, sample: times.length - 1 }); };
+
+  /** Whether somebody could see an element at sample k: inside the viewport and every box that clips it, and not transparent. @param {number} k */
+  const sight = (k) => {
+    /** @typedef {[number, number, number, number]} Edges   left, top, right, bottom */
+    /** @type {Map<Element, Edges>} */
+    const inner = new Map();
+    /** @type {Map<Element, number>} */
+    const alphas = new Map();
+    /** @type {Edges} */
+    const screen = [0, 0, innerWidth, innerHeight];
+    const cut = (/** @type {Edges} */ a, /** @type {Edges} */ b) => /** @type {Edges} */ ([Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])]);
+    const edges = (/** @type {Element} */ el) => { const b = raws.get(el)?.boxes[k]; return b ? /** @type {Edges} */ ([b[0], b[1], b[0] + b[2], b[1] + b[3]]) : null; };
+    /** The box that clips it: an absolute element escapes the parents that are not positioned. @param {Element} el @returns {Edges} */
+    const clip = (el) => {
+      const pos = getComputedStyle(el).position;
+      const p = pos === "fixed" ? null : pos === "absolute" ? /** @type {HTMLElement} */ (el).offsetParent : el.parentElement;
+      if (!p || p === document.body || p === document.documentElement) return screen; // their overflow is the viewport's
+      let c = inner.get(p);
+      if (!c) {
+        const cs = getComputedStyle(p);
+        c = clip(p);
+        if (cs.overflowX !== "visible" || cs.overflowY !== "visible") c = cut(c, edges(p) ?? [0, 0, 0, 0]);
+        inner.set(p, c);
+      }
+      return c;
+    };
+    /** @param {Element} el @returns {number} */
+    const alpha = (el) => {
+      let a = alphas.get(el);
+      if (a === undefined) alphas.set(el, a = (raws.get(el)?.opacity[k] ?? 1) * (el.parentElement ? alpha(el.parentElement) : 1));
+      return a;
+    };
+    return (/** @type {Element} */ el, /** @type {[number, number]} */ [dx, dy]) => {
+      const b = edges(el);
+      if (!b || alpha(el) <= 0.1) return false;
+      const v = cut([b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy], clip(el));
+      return v[2] - v[0] > 1 && v[3] - v[1] > 1;
+    };
+  };
+
+  /** What an element shows, whatever its id or position. @param {Element} el */
+  const looks = (el) => {
+    const cs = getComputedStyle(el), img = /** @type {HTMLImageElement} */ (el);
+    return [el.tagName, el.innerHTML, img.currentSrc ?? "", cs.color, cs.backgroundColor, cs.backgroundImage, cs.opacity].join("|");
+  };
+  /** An endless strip starts over while a copy of the same content is in view: the element leaps, the picture just moves on.
+   * True when everything in view after the leap was already there one ordinary step before it, and the other way around.
+   * @param {Raw} t @param {number} i @param {number} vx @param {number} vy @param {ReturnType<typeof sight>} before @param {ReturnType<typeof sight>} after */
+  const seamless = (t, i, vx, vy, before, after) => {
+    const a = t.boxes[i - 1], b = t.boxes[i], speed = Math.hypot(vx, vy);
+    if (!a || !b || Math.hypot(b[0] - a[0], b[1] - a[1]) < 12 + 3 * speed || t.opacity[i - 1] !== t.opacity[i]) return false;
+    if ([...t.el.childNodes].some((n) => n.nodeType === 3 && n.nodeValue?.trim())) return false; // its own text leaps with it
+    const kids = [...t.el.children].flatMap((el) => { const was = raws.get(el)?.boxes[i - 1], is = raws.get(el)?.boxes[i]; return was && is ? [{ el, was, is }] : []; });
+    // what this very step brings into view, or takes out of it, has no copy
+    const shown = kids.filter((k) => after(k.el, [-vx, -vy])), left = kids.filter((k) => before(k.el, [vx, vy]));
+    const same = (/** @type {typeof kids[0]} */ p, /** @type {typeof kids[0]} */ q, /** @type {number} */ dx, /** @type {number} */ dy) =>
+      Math.abs(q.is[0] - p.was[0] - dx) < 1 && Math.abs(q.is[1] - p.was[1] - dy) < 1 && Math.abs(q.is[2] - p.was[2]) < 1 && Math.abs(q.is[3] - p.was[3]) < 1 && looks(p.el) === looks(q.el);
+    return shown.length > 0 && kids.some((k) => {
+      const dx = shown[0].is[0] - k.was[0], dy = shown[0].is[1] - k.was[1];
+      return Math.hypot(dx, dy) <= 2 * speed + 2 && shown.every((q) => kids.some((p) => same(p, q, dx, dy))) && left.every((p) => kids.some((q) => same(p, q, dx, dy)));
+    });
+  };
 
   /** Rotation in the page's plane, from the computed transform and rotate. @param {CSSStyleDeclaration} cs */
   const angleOf = (cs) => {
@@ -62,6 +131,8 @@ export function installProbe() {
     times.push(clock.elapsed());
     noteSwaps(mo.takeRecords());
     let n = 0, dirty = false;
+    /** @type {Raw[]} */
+    const now = []; // changed in this sample
     const loops = clock.looping();
     const turning = new Set(clock.records.filter((/** @type {any} */ r) => !r.pseudo && r.properties.some((/** @type {string} */ p) => p === "transform" || p === "rotate")).map((/** @type {any} */ r) => r.el));
     const ambient = (/** @type {Element} */ el) => loops.some((/** @type {Element | null} */ l) => l?.contains(el));
@@ -73,7 +144,7 @@ export function installProbe() {
       let t = raws.get(el);
       if (!t) {
         if (!shown && i > 0) continue;
-        t = { el, boxes: Array(i).fill(null), opacity: Array(i).fill(null), angle: [], swapped: [], changed: false };
+        t = { el, boxes: Array(i).fill(null), opacity: Array(i).fill(null), angle: [], swapped: [], unseen: [], scripted: {}, inline: {}, changed: false };
         raws.set(el, t);
       }
       /** @type {[number, number, number, number] | null} */
@@ -84,18 +155,32 @@ export function installProbe() {
       if (i > 0) {
         const pb = t.boxes[i - 1], po = t.opacity[i - 1];
         const moved = !pb !== !box || (pb && box && pb.some((v, k) => Math.abs(v - box[k]) > 0.05)) || (po !== null && op !== null && Math.abs(po - op) > 0.002);
-        if (moved) { t.changed = true; dirty ||= !loops.length || !ambient(el); }
+        if (moved) { t.changed = true; now.push(t); dirty ||= !loops.length || !ambient(el); }
       }
       t.boxes[i] = box;
       t.opacity[i] = op;
     }
     for (const t of raws.values()) if (t.boxes.length <= i) { // left the DOM
-      if (t.boxes[i - 1]) { t.changed = true; dirty = true; }
+      if (t.boxes[i - 1]) { t.changed = true; now.push(t); dirty = true; }
       t.boxes[i] = null;
       t.opacity[i] = null;
     }
     for (const el of swapped) raws.get(/** @type {Element} */ (el))?.swapped.push(i);
     swapped.clear();
+    if (now.length) {
+      const before = sight(i - 1), after = sight(i);
+      for (const t of now) {
+        // a slide that wraps around was leaving the view in this very frame: judge it one step of its own speed further
+        const a = t.boxes[i - 2], b = t.boxes[i - 1], vx = a && b ? b[0] - a[0] : 0, vy = a && b ? b[1] - a[1] : 0;
+        if ((!before(t.el, [vx, vy]) && !after(t.el, [-vx, -vy])) || seamless(t, i, vx, vy, before, after)) t.unseen.push(i);
+      }
+    }
+    for (const el of styled) {
+      const t = raws.get(/** @type {Element} */ (el)), style = /** @type {HTMLElement} */ (el).style;
+      if (t && style) for (const p of style) { const v = style.getPropertyValue(p); if (t.inline[p] !== v) { t.inline[p] = v; t.scripted[p] = (t.scripted[p] ?? 0) + 1; } }
+    }
+    styled.clear();
+    noteShifts(po?.takeRecords() ?? []);
     return dirty;
   };
 
@@ -106,10 +191,11 @@ export function installProbe() {
       times.length = 0;
       shifts = [];
       swapped.clear();
-      mo.observe(document, { subtree: true, childList: true, characterData: true });
+      styled.clear();
+      mo.observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["style"] });
       try {
         po?.disconnect();
-        po = new PerformanceObserver((l) => shifts.push(...l.getEntries()));
+        po = new PerformanceObserver((l) => noteShifts(l.getEntries()));
         po.observe({ type: "layout-shift", buffered: false });
       } catch { po = null; }
       sample();
@@ -117,22 +203,24 @@ export function installProbe() {
     sample,
     /** @returns {ProbeData} */
     finish() {
-      if (po) shifts.push(...po.takeRecords());
+      if (po) noteShifts(po.takeRecords());
       mo.disconnect();
+      const names = (/** @type {any} */ e) => [...(e.sources ?? [])].map((s) => (s.node?.nodeType === 1 ? label(s.node) : null)).filter((s) => s !== null);
       const animated = new Set(clock.records.map((/** @type {any} */ r) => r.el));
       const kept = [...raws.values()].filter((t) => t.changed || animated.has(t.el));
       const ids = new Map(kept.map((t, id) => [t.el, id]));
       const tracks = kept.map((t, id) => {
         let p = t.el.parentElement;
         while (p && !ids.has(p)) p = p.parentElement;
-        return { id, label: label(t.el), parent: p ? ids.get(p) ?? null : null, boxes: t.boxes, opacity: t.opacity, ...(t.swapped.length ? { swapped: t.swapped } : {}), ...(t.angle.length ? { angle: times.map((_, i) => t.angle[i] ?? null) } : {}) };
+        return { id, label: label(t.el), parent: p ? ids.get(p) ?? null : null, boxes: t.boxes, opacity: t.opacity, ...(t.swapped.length ? { swapped: t.swapped } : {}), ...(t.unseen.length ? { unseen: t.unseen } : {}), ...(Object.keys(t.scripted).length ? { scripted: t.scripted } : {}), ...(t.angle.length ? { angle: times.map((_, i) => t.angle[i] ?? null) } : {}) };
       });
       return {
         times, tracks, truncated,
         animations: clock.records.map((/** @type {any} */ { el, ...r }) => ({ ...r, end: Number.isFinite(r.end) ? r.end : null, iterations: Number.isFinite(r.iterations) ? r.iterations : -1, track: ids.get(el) ?? null, label: el && !r.pseudo.startsWith("::view-transition") ? label(el) + r.pseudo : r.pseudo })),
         shift: {
-          score: shifts.reduce((s, e) => s + e.value, 0),
-          sources: [...new Set(shifts.flatMap((e) => (e.sources || []).map((/** @type {any} */ s) => (s.node?.nodeType === 1 ? label(s.node) : null)).filter(Boolean)))].slice(0, 6),
+          score: shifts.reduce((s, { e }) => s + e.value, 0),
+          sources: [...new Set(shifts.flatMap(({ e }) => names(e)))].slice(0, 6),
+          entries: shifts.map(({ e, sample }) => ({ value: e.value, sample, sources: names(e), tracks: [...(e.sources ?? [])].map((/** @type {any} */ s) => ids.get(s.node)).filter((id) => id !== undefined), top: Math.min(...[...(e.sources ?? [])].flatMap((/** @type {any} */ s) => [s.previousRect.top, s.currentRect.top])) })),
         },
         scrollDriven: document.getAnimations().filter((a) => a.timeline && a.timeline !== document.timeline).length,
       };

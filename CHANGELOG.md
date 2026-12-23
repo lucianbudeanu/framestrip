@@ -7,6 +7,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 
 - framestrip is on npm, so `npx framestrip` works without git.
+- Every frame of the first second gets a screenshot (it was every second one after 400 ms), so a long capture takes a little longer.
+- `late-response` is a note, not a warning, on `hover` and `fill`: a tooltip or a search box can wait on purpose.
+
+### Fixed
+
+- `flicker` was reported for deliberate fades: press feedback, a tab that fades out and in, a button dimmed while it saves. It now needs a cut: most of the opacity lost or regained in one frame, or all of it gone and back within four frames.
+- `jump` was reported for moves nobody could see, such as a carousel slide that wraps around outside its frame, an endless strip that starts over on a copy of itself, or an item that is still transparent.
+- `flicker`, `jump` and `layout-shift` were judged on geometry alone. When the frames right before and after are the same picture where the element was and where it went, the change is no longer reported: a layer that hands over to the same image below, a page laid out again behind a cover. This works for the first second, where every frame has a screenshot.
+- `layout-shift` counted what a click opens or closes. Shifts within 500 ms of a click or a key are now expected, as in Chrome, measured on the page's clock. Content that changes above the view and moves what you read is still reported.
+- `late-response` ignored a click that was answered by a colour or a pressed state, and counted an animation nobody can see as an answer.
+- `nothing-moved` gave up after 250 ms, although a timer set by the click was still due. It now waits up to a second for the first change, and says how long it waited.
+- A script that tweens `height`, `margin` or `top` and pushes the page is reported as `layout-property`, like the CSS version.
 
 ## [1.2.1] - 2026-12-23
 

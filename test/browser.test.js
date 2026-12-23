@@ -82,6 +82,60 @@ it.concurrent("a digit that rolls and is swapped at the end is not a jump, the s
   expect(await run(roll("roll-bug", false))).toEqual(["jump"]);
 });
 
+it.concurrent("waits for a late timer of the click, but not for one that is far off", async ({ expect }) => {
+  const late = (name, js) => page(name, `<style>#p{opacity:0;transition:opacity .1s}#p.on{opacity:1}</style><button id="b">x</button><p id="p">hi</p><script>${js}</script>`);
+  const run = (f) => capture(f, { browser, action: parseAction("click:#b"), shots: false });
+  const [a, b] = await Promise.all([run(late("late", 'b.onclick = () => setTimeout(() => { p.className = "on"; }, 700);')), run(late("far", 'b.onclick = () => setTimeout(() => { p.className = "on"; }, 5000);'))]);
+  expect(a.analysis.start).toBeGreaterThanOrEqual(690);
+  expect(rules(a.analysis)).toEqual(["late-response"]);
+  expect(rules(b.analysis)).toEqual(["nothing-moved"]);
+  expect(b.analysis.findings[0].message).toBe("nothing changed within 250 ms after click #b");
+});
+
+it.concurrent("a slide that wraps around out of sight is fine, one that wraps in view is a jump", async ({ expect }) => {
+  const f = (name, edge) => page(name, `<style>#v{position:relative;width:400px;height:90px;overflow:hidden}.s{position:absolute;width:200px;height:90px;background:#ccd}</style><button id="b">x</button><div id="v"><div class="s" id="s0"></div><div class="s" id="s1"></div><div class="s" id="s2"></div></div><script>
+    const put = (d) => [...v.children].forEach((e, i) => { let x = i * 200 - d; if (x <= ${edge}) x += 600; e.style.transform = "translateX(" + x + "px)"; });
+    put(0); b.onclick = () => { const t0 = performance.now(); requestAnimationFrame(function step(t) { const k = Math.min(1, (t - t0) / 400); put(330 * k); if (k < 1) requestAnimationFrame(step); }); };</script>`);
+  const run = async (file) => rules((await capture(file, { browser, action: parseAction("click:#b"), shots: false })).analysis);
+  expect(await run(f("wrap-ok", -200))).toEqual([]);
+  expect(await run(f("wrap-bug", -90))).toContain("jump");
+});
+
+it.concurrent("an endless strip may start over in view when copies take its place, on both ends", async ({ expect }) => {
+  // slides of 200 px in a 400 px window, going one way or the other past the point where the strip starts over
+  const f = (name, slides, from, by) => page(name, `<style>#v{width:400px;height:90px;overflow:hidden}#t{display:flex;width:max-content}#t div{width:200px;height:90px;flex:none}</style><button id="b">x</button><div id="v"><div id="t"></div></div><script>
+    t.innerHTML = [..."${slides}"].map((c) => "<div>" + c + "</div>").join("");
+    const put = (d) => { t.style.transform = "translateX(" + -((d + 600) % 600) + "px)"; };
+    put(${from}); b.onclick = () => { const t0 = performance.now(); requestAnimationFrame(function step(n) { const k = Math.min(1, (n - t0) / 500); put(${from} + ${by} * k); if (k < 1) requestAnimationFrame(step); }); };</script>`);
+  const run = async (file) => rules((await capture(file, { browser, action: parseAction("click:#b"), shots: false })).analysis);
+  const all = await Promise.all([f("strip-ok", "ABCABC", 420, 400), f("strip-back-ok", "ABCABC", 180, -400), f("strip-bug", "ABC", 420, 400), f("strip-back-bug", "ABCA", 180, -400), f("strip-other", "ABCXYZ", 420, 400)].map(run));
+  expect(all).toEqual([[], [], ["jump"], ["jump"], ["jump"]]);
+});
+
+it.concurrent("the picture decides: a change that leaves it as it was is not reported, the same change in view is", async ({ expect }) => {
+  const run = async (name, html) => rules((await capture(page(name, html), { browser, action: parseAction("click:#b"), viewport: [500, 300] })).analysis);
+  // a top layer fades in, then hands over to the layer below, which shows the same colour, or does not
+  const layers = (below) => `<style>.l{position:absolute;left:0;top:60px;width:200px;height:90px;background:#2457f5}#top{background:#b3261e;opacity:0;transition:opacity .2s}#top.in{opacity:1}#top.off{opacity:0;transition:none}</style><button id="b">x</button><div class="l" id="base"></div><div class="l" id="top"></div><script>
+    const top_ = document.getElementById("top"); let n = 0;
+    top_.ontransitionend = () => { if (n++) return; base.style.background = "${below}"; top_.className = "l off"; setTimeout(() => { top_.className = "l in"; }, 60); };
+    b.onclick = () => { top_.classList.add("in"); };</script>`;
+  // the page is laid out again 540 ms after the click, behind a cover or in plain sight
+  const cover = (color) => `<style>#c{position:fixed;inset:0;background:${color};opacity:0;transition:opacity .2s;pointer-events:none}#c.on{opacity:1}#a{height:40px;background:#fc6}#a.big{height:160px}#t{height:120px;background:#cde}</style><button id="b">x</button><div id="a"></div><div id="t">text</div><div id="c"></div><script>
+    b.onclick = () => { c.className = "on"; setTimeout(() => { a.className = "big"; }, 540); setTimeout(() => { c.className = ""; }, 620); };</script>`;
+  // the answer waits for an animation, on something invisible or on something people see
+  const wait = (css) => `<style>#o{width:100px;height:60px;background:#b3261e;${css}}#n{opacity:0;transition:opacity .1s}#n.on{opacity:1}</style><button id="b">x</button><div id="o"></div><p id="n">new</p><script>
+    b.onclick = async () => { await o.animate({ translate: ["0 0", "0 20px"] }, { duration: 300, fill: "forwards" }).finished; n.className = "on"; };</script>`;
+  expect(await Promise.all([run("layer-ok", layers("#b3261e")), run("layer-bug", layers("#14643c")), run("cover-ok", cover("#14213d")), run("cover-bug", cover("transparent"))])).toEqual([[], ["flicker"], [], ["layout-shift", "late-response"]]); // a transparent cover is no answer to a click either
+  expect(await Promise.all([run("wait-ok", wait("")), run("wait-bug", wait("visibility:hidden"))])).toEqual([[], ["late-response"]]);
+});
+
+it.concurrent("names a height tweened by a script, and accepts a colour as an answer to a click", async ({ expect }) => {
+  const tween = page("tween", `<button id="b">x</button><div id="p" style="height:0;overflow:hidden">text</div><footer>f</footer><script>b.onclick = () => { const t0 = performance.now(); requestAnimationFrame(function s(t) { const k = Math.min(1, (t - t0) / 300); p.style.height = 90 * k + "px"; if (k < 1) requestAnimationFrame(s); }); };</script>`);
+  expect((await capture(tween, { browser, action: parseAction("click:#b"), shots: false })).analysis.findings.map((x) => [x.rule, x.element])).toEqual([["layout-property", "#p"]]);
+  const pressed = page("pressed", `<style>#p{opacity:0;transition:opacity .1s}#p.on{opacity:1}</style><button id="b">x</button><p id="p">hi</p><script>b.onclick = () => { b.style.background = "navy"; setTimeout(() => { p.className = "on"; }, 200); };</script>`);
+  expect(rules((await capture(pressed, { browser, action: parseAction("click:#b"), viewport: [400, 300] })).analysis)).toEqual([]);
+});
+
 it.concurrent("captures the page load from time zero, and loops do not hold it open", async ({ expect }) => {
   const f = page("load", `<style>h1{animation:up .3s both}@keyframes up{from{opacity:0;translate:0 30px}}i{display:block;width:20px;height:20px;animation:s 1s linear infinite}@keyframes s{to{rotate:360deg}}</style><h1>Title</h1><i></i>`);
   const r = await capture(f, { browser, shots: false });

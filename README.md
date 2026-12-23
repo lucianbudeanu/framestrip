@@ -80,12 +80,12 @@ Then ask for something like *"open the menu on localhost:3000 with framestrip an
 
 | Finding | Level | What happened |
 |---|---|---|
-| `flicker` | error | An element is visible, disappears, and comes back. Often a delay without `animation-fill-mode: backwards` |
-| `jump` | error | Most of the distance is covered in one frame. Often a missing `forwards` |
-| `nothing-moved` | error | The action changed nothing: wrong selector, or a handler that never ran |
-| `layout-property` | warn | `height`, `top`, `margin` and friends are animated, with a count of the elements they push |
-| `layout-shift` | warn | The browser's layout shift score went over 0.1 |
-| `late-response` | warn | Nothing changes in the first 100 ms after the action |
+| `flicker` | error | An element is visible, is cut to transparent or gone in one frame, and comes back (or fades out and snaps back). Often a delay without `animation-fill-mode: backwards` |
+| `jump` | error | Most of the distance is covered in one frame, in view. Often a missing `forwards` |
+| `nothing-moved` | error | The action changed nothing: wrong selector, a handler that never ran, or an answer that still waits for the network |
+| `layout-property` | warn | `height`, `top`, `margin` and friends are animated, by CSS or by a script, with a count of the elements they push |
+| `layout-shift` | warn | The browser's layout shift score went over 0.1, without what a click or a key opened in the first 500 ms |
+| `late-response` | warn | Nothing changes in the first 100 ms after the action. Only a note on hover and typing, where waiting can be right |
 | `reduced-motion` | warn | With `--reduced-motion`: it still moves for people who asked for less motion |
 | `slow` | info | The motion takes over a second |
 
@@ -180,6 +180,8 @@ const { report, png } = await framestrip("http://localhost:3000", { action: pars
 - Canvas and WebGL are in the frames, but there are no elements in them to measure.
 - Scroll-driven animations follow the scroll position. `--scroll` jumps there in one step.
 - View transitions work. Their first frame can land one step earlier or later, because the browser prepares them on its own clock.
+- A loop is measured but not judged, so a pulse that snaps back at every round is not reported.
+- An app that needs a message channel or an observer between two states can show the first one for a frame longer than it does in real time.
 - It uses Chromium. Safari and Firefox may draw the same animation differently.
 - It finds mistakes you can measure. Whether the motion feels right is still up to you.
 

@@ -6,6 +6,7 @@ import { installClock } from "./clock.js";
 import { UserError } from "./errors.js";
 import { installProbe } from "./probe.js";
 import { showAction } from "./actions.js";
+import { firstPaint, markStill } from "./picture.js";
 
 /** @typedef {import("playwright-core").Page} Page */
 /** @typedef {import("./actions.js").Action} Action */
@@ -42,6 +43,7 @@ import { showAction } from "./actions.js";
 
 export const STEP = 1000 / 60;
 const QUIET = 250; // ms without any change that count as "finished"
+const PATIENCE = 1000; // ms to wait for the first change, while a timer set by the action is still due
 
 /** @param {string} target @param {CaptureOptions} [o] @returns {Promise<Capture>} */
 export async function capture(target, o = {}) {
@@ -75,37 +77,40 @@ export async function capture(target, o = {}) {
     await run.fire();
 
     const limit = o.duration ?? o.max ?? 3000, steps = Math.max(1, Math.round(limit / STEP));
-    let quietFrom = 0, i = 1, done = false;
+    let quietFrom = 0, i = 1, done = false, moved = false;
     for (; i <= steps; i++) {
-      const s = await page.evaluate(async (ms) => {
+      const s = await page.evaluate(async ([ms, late]) => {
         const w = /** @type {any} */ (window);
         if (!w.__framestripProbe) return null;
         w.__framestrip.step(ms);
         await w.__framestrip.settle();
-        return { dirty: w.__framestripProbe.sample(), busy: w.__framestrip.busy(100) };
-      }, STEP).catch(() => null);
+        return { dirty: w.__framestripProbe.sample(), busy: w.__framestrip.busy(100, late) };
+      }, [STEP, onLoad ? -1 : PATIENCE - i * STEP]).catch(() => null);
       if (!s) throw new UserError(`the action opened another page (${page.url() === nav ? "it reloaded" : page.url()}). Capture that page's load instead: framestrip <url>`);
       // every frame early on, where most interface motion happens; sparser later
-      const every = o.everyFrame || i <= 24 ? 1 : i <= 60 ? 2 : 6;
+      const every = o.everyFrame || i <= 60 ? 1 : 6;
       if (wantShots && i % every === 0) shots.push({ t: i * STEP, jpeg: await shoot() });
-      if (s.dirty || s.busy.animations || (i * STEP < 1000 && s.busy.timers)) quietFrom = i;
+      moved ||= s.dirty || s.busy.animations > 0;
+      if (s.dirty || s.busy.animations || (i * STEP < 1000 && s.busy.timers) || (!moved && s.busy.late)) quietFrom = i;
       if (!o.duration && (i - quietFrom) * STEP >= QUIET) { done = true; break; }
     }
     /** @type {import("./probe.js").ProbeData} */
     const data = await page.evaluate(() => /** @type {any} */ (window).__framestripProbe.finish());
-    const analysis = analyze(data, { interaction: !onLoad });
+    const about = { interaction: !onLoad, action: action.type, painted: firstPaint(shots) };
+    let analysis = analyze(data, about);
+    if (analysis.findings.some((f) => /^(flicker|jump|layout-shift)$/.test(f.rule)) && await markStill(browser, shots, data, viewport)) analysis = analyze(data, about);
     if (data.truncated) notes.push("the page has over 4000 elements; only the first 4000 were measured");
     if (data.scrollDriven) notes.push(`${data.scrollDriven} scroll-driven animation(s) follow the scroll position, not the clock`);
-    const cut = !o.duration && !done;
+    const cut = !o.duration && !done, duration = Math.round(Math.min(i, steps) * STEP);
     if (cut) notes.push(`still moving after ${limit} ms; raise --max to see the end`);
     if (!analysis.motions.length) {
       const painted = shots.some((s) => !s.jpeg.equals(shots[0].jpeg));
       analysis.findings.unshift(painted
         ? { rule: "paint-only", level: "info", element: null, message: "pixels changed but no element moved (canvas, video, or an instant colour change)", fix: "read the strip; there is no geometry to measure" }
         : onLoad ? { rule: "nothing-moved", level: "info", element: null, message: "nothing moves while the page loads", fix: "to see an interaction, name it: click, hover, focus, press, scroll or fill" }
-        : { rule: "nothing-moved", level: "error", element: null, message: `nothing changed after ${showAction(action)}`, fix: "check the selector, and that the handler or :hover rule applies at this viewport" });
+        : { rule: "nothing-moved", level: "error", element: null, message: `nothing changed within ${duration} ms after ${showAction(action)}`, fix: "check the selector, and that the handler or :hover rule applies at this viewport; if it waits for the network, capture longer with a duration" });
     }
-    return { url, action: showAction(action), viewport, duration: Math.round((Math.min(i, steps)) * STEP), cut, shots, data, analysis, pointer: run.at ?? null, notes };
+    return { url, action: showAction(action), viewport, duration, cut, shots, data, analysis, pointer: run.at ?? null, notes };
   } finally {
     await ctx.close();
     if (!o.browser) await browser.close();

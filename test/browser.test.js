@@ -196,10 +196,19 @@ it.concurrent("serves the tool over MCP and returns an image", async ({ expect }
     const init = await ask(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
     expect(init.result.serverInfo.name).toBe("framestrip");
     send({ method: "notifications/initialized" });
-    expect((await ask(2, "tools/list", {})).result.tools.map((t) => t.name)).toEqual(["capture_motion"]);
+    const { tools } = (await ask(2, "tools/list", {})).result;
+    expect(tools.map((t) => t.name)).toEqual(["capture_motion"]);
     const ok = (await ask(3, "tools/call", { name: "capture_motion", arguments: { url: "examples/demo.html", action: "click:#open", viewport: "760x440" } })).result;
-    expect(ok.content[0].text).toMatch(/flicker {2}#toast/);
+    expect(ok.content[0].text).toMatch(/^E flicker #toast @117-250ms \[opacity\]: /m);
     expect(ok.content[1]).toMatchObject({ type: "image", mimeType: "image/png" });
+    // an agent pays for every character, on every turn: the definition once, the answer each time
+    const [quiet, full] = await Promise.all([{ image: false }, { image: false, detail: "full" }].map(async (o, i) => (await ask(10 + i, "tools/call", { name: "capture_motion", arguments: { url: "examples/demo.html", action: "click:#open", viewport: "760x440", ...o } })).result));
+    const size = { definition: JSON.stringify(tools[0]).length, compact: quiet.content[0].text.length, full: full.content[0].text.length, reply: JSON.stringify(quiet).length };
+    expect(quiet.content).toEqual([ok.content[0]]);
+    expect(size.compact).toBeLessThan(850); // three findings, each with selector, window, property, message and check
+    expect(size.reply).toBeLessThan(size.compact + 100); // no second copy of the same facts
+    expect(size.compact).toBeLessThan(size.full);
+    expect(size.definition).toBeLessThan(3600);
     const bad = (await ask(4, "tools/call", { name: "capture_motion", arguments: { url: "package.json" } })).result;
     expect(bad.isError).toBe(true);
   } finally { child.kill(); }

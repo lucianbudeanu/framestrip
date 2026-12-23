@@ -1,0 +1,37 @@
+# Temporary: tries the pull request comment for real. Removed before this branch is merged.
+# Attempt 1 breaks the animation, attempt 2 breaks it again, attempt 3 has it fixed.
+name: Trial
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  comment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - name: Record the approved motion
+        id: first
+        continue-on-error: true
+        uses: ./
+        with: { url: "file://${{ github.workspace }}/examples/demo.html?fixed", args: '--click "#open"', name: trial-baseline, baseline: .baselines/order, comment: "false" }
+      - run: mkdir -p .baselines && cp -r "$RUNNER_TEMP/framestrip/trial-baseline/baseline" .baselines/order
+      - name: Compare
+        id: compare
+        continue-on-error: true
+        uses: ./
+        with:
+          url: file://${{ github.workspace }}/examples/demo.html${{ github.run_attempt >= 3 && '?fixed' || '' }}
+          args: --click "#open"
+          name: order-dialog
+          baseline: .baselines/order
+      - run: test "${{ steps.compare.outcome }}" = "${{ github.run_attempt >= 3 && 'success' || 'failure' }}"

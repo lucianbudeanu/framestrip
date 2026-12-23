@@ -4,6 +4,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- `--reduced-motion` missed animations that loop forever, including slow ones and loops on `::before` and `::after`. Script movement that ends where it started is reported too.
+
 ## [1.2.0] - 2026-12-22
 
 ### Added

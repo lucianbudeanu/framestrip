@@ -109,6 +109,18 @@ it.concurrent("reports what still moves with reduced motion", async ({ expect })
   expect(await run("rm-ok", "@media (prefers-reduced-motion:reduce){#d{transition:none}}")).toEqual([]);
 });
 
+it.concurrent("reports loops that keep moving with reduced motion", async ({ expect }) => {
+  const css = (rule) => `<style>@keyframes k{to{translate:80px 0}}@keyframes f{to{opacity:.4}}#d,i{display:block;width:40px;height:40px}i::before{content:"";display:block;width:9px;height:9px}${rule}</style><button id="b" onclick="document.body.className='on'">x</button><div id="d"></div><i></i>`;
+  const run = async (name, rule) => (await framestrip(page(name, css(rule)), { browser, action: parseAction("click:#b"), checkReduced: true })).report.findings.filter((f) => f.rule === "reduced-motion").map((f) => f.element);
+  const off = "@media (prefers-reduced-motion:reduce){.on #d{animation:none}}";
+  const [loop, slow, pseudo, fade, none] = await Promise.all([
+    run("rl-loop", ".on #d{animation:k 1s linear infinite}"), run("rl-slow", ".on #d{animation:k 60s linear infinite}"), run("rl-pseudo", ".on i::before{animation:k 1s infinite}"),
+    run("rl-fade", ".on #d{animation:f 1s infinite alternate}"), run("rl-off", `.on #d{animation:k 1s infinite}${off}`),
+  ]);
+  expect([loop, slow, fade, none]).toEqual([["#d"], ["#d"], [], []]);
+  expect(pseudo).toEqual([expect.stringContaining("::before")]);
+});
+
 it.concurrent("says what is wrong when it cannot capture", async ({ expect }) => {
   const f = page("plain", `<button id="b">x</button><a id="go" href="load.html">go</a><p id="h" hidden>x</p>`);
   const run = (a) => capture(f, { browser, action: parseAction(a), shots: false });

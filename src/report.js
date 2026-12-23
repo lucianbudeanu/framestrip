@@ -59,7 +59,14 @@ export async function framestrip(target, o = {}) {
 }
 
 /** Animated movement (not a fade, a colour, or an instant change). @param {Motion} m */
-const moves = (m) => m.driver !== "instant" && m.driver !== "layout" && m.end - m.start > 50 && m.channels.some((c) => c.name !== "opacity" && Math.abs(c.to - c.from) > (c.name === "scale" ? 0.02 : 2));
+export function moves(m) {
+  // A loop has no end, and a slow one (or one on ::before) hardly shows in the captured time: what it animates tells.
+  if (m.loops && m.properties.some((p) => MOVES.test(p))) return true;
+  if (m.driver === "instant" || m.driver === "layout" || m.end - m.start <= 50) return false;
+  // `via`: it went somewhere and came back, so from and to can be the same
+  return m.channels.some((c) => c.name !== "opacity" && Math.max(Math.abs(c.to - c.from), c.via === null ? 0 : Math.abs(c.via - c.from)) > (c.name === "scale" ? 0.02 : 2));
+}
+const MOVES = /^(transform|translate|rotate|scale|offset-(distance|path)|top|right|bottom|left|inset.*|margin.*|width|height)$/;
 
 /** @param {Capture} c @returns {Report} */
 export function toReport(c) {

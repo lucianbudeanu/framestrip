@@ -84,7 +84,7 @@ jobs:
         id: changed
         continue-on-error: true
         uses: ./
-        with: { url: examples/demo.html, args: '--click "#open"', name: action-changed, baseline: .baselines/order }
+        with: { url: examples/demo.html, args: '--click "#open"', name: action-changed, baseline: .baselines/order, comment: "false" }
       - run: test "${{ steps.changed.outcome }}" = failure && test -s "$RUNNER_TEMP/framestrip/action-changed/anomaly.png"
 
   audit:

@@ -62,7 +62,7 @@ afterAll(() => server.close());
 
 const report = (bad) => ({ url: "", action: "click #menu", viewport: [1280, 800], start: 0, end: 300, cut: false, layoutShift: 0, motions: [], notes: [], findings: [], changes: bad ? [{ kind: "motion", level: "warn", element: "#menu", message: "ends at 450 ms, was 300", fix: "look", at: [0, 450] }] : [] });
 const pr = (bad, more = {}) => {
-  const e = env("menu", { GITHUB_EVENT_PATH: join(root, "event.json"), GITHUB_REPOSITORY: "o/r", GITHUB_API_URL: api, GH_TOKEN: "t", FS_LINK: "https://x/artifact", FS_PICTURE: "https://x/picture", FS_GH: join(root, "no-such-gh"), ...more });
+  const e = env("menu", { GITHUB_EVENT_PATH: join(root, "event.json"), GITHUB_REPOSITORY: "o/r", GITHUB_API_URL: api, GITHUB_GRAPHQL_URL: `${api}/graphql`, GH_TOKEN: "t", FS_LINK: "https://x/artifact", FS_PICTURE: "https://x/picture", FS_GH: join(root, "no-such-gh"), ...more });
   mkdirSync(e.FS_OUT, { recursive: true });
   writeFileSync(e.GITHUB_EVENT_PATH, JSON.stringify({ pull_request: { number: 7 } }));
   writeFileSync(join(e.FS_OUT, "report.json"), JSON.stringify(report(bad)));

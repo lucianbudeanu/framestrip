@@ -154,7 +154,7 @@ jobs:
           baseline: motion/menu
 ```
 
-The job fails when the menu moves differently, and one comment on the pull request says what changed, when, and what to check. The next push updates that comment. Everything runs on your runner: the report, the strip and the pictures are artifacts of the run.
+The job fails when the menu moves differently, and one comment on the pull request says what changed, when, and what to check, with a link to the frames. The next push updates that comment. Everything runs on your runner: the report, the strip and the pictures are artifacts of the run.
 
 - **The first run** has nothing to compare with, so it fails and leaves a `baseline` folder in the artifact. Commit that one: fonts are drawn differently on your laptop, and across systems only the motion is compared.
 - **Without a baseline** `args: --click "#menu" --fail-on error` stops a flicker or a jump. Add `comment: true` for the comment.

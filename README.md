@@ -108,7 +108,7 @@ loudscene's [ShipFilm](https://www.loudscene.com/shipfilm), which I also make, f
 ```yaml
 - run: npm start &
 - run: npx -y wait-on http://localhost:3000
-- uses: lucianbudeanu/framestrip@v1.2.0
+- uses: lucianbudeanu/framestrip@v1.2.1
   with:
     url: http://localhost:3000
     args: --click "#menu" --fail-on error

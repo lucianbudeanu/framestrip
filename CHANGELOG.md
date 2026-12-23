@@ -4,6 +4,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-23
+
 ### Fixed
 
 - `--reduced-motion` missed animations that loop forever, including slow ones and loops on `::before` and `::after`. Script movement that ends where it started is reported too.
@@ -46,7 +48,8 @@ First release of framestrip. The repository was loudscene-film-kit before; that 
 
 - The HTML-to-video renderer, the audio mixer, the sound effects and the voice-over engines of loudscene-film-kit.
 
-[Unreleased]: https://github.com/lucianbudeanu/framestrip/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/lucianbudeanu/framestrip/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/lucianbudeanu/framestrip/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/lucianbudeanu/framestrip/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/lucianbudeanu/framestrip/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/lucianbudeanu/framestrip/releases/tag/v1.0.0

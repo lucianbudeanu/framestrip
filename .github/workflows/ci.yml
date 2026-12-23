@@ -69,6 +69,23 @@ jobs:
         uses: ./
         with: { url: examples/demo.html, args: '--click "#open" --fail-on error', name: action-broken }
       - run: test "${{ steps.broken.outcome }}" = failure && test -s "$RUNNER_TEMP/framestrip/action-broken/strip.png"
+      - name: Without a baseline it fails and records one
+        id: first
+        continue-on-error: true
+        uses: ./
+        with: { url: "file://${{ github.workspace }}/examples/demo.html?fixed", args: '--click "#open"', name: action-first, baseline: .baselines/order }
+      - run: |
+          test "${{ steps.first.outcome }}" = failure
+          mkdir -p .baselines && cp -r "$RUNNER_TEMP/framestrip/action-first/baseline" .baselines/order
+      - name: The same animation passes
+        uses: ./
+        with: { url: "file://${{ github.workspace }}/examples/demo.html?fixed", args: '--click "#open"', name: action-same, baseline: .baselines/order }
+      - name: A broken one fails and shows the frames
+        id: changed
+        continue-on-error: true
+        uses: ./
+        with: { url: examples/demo.html, args: '--click "#open"', name: action-changed, baseline: .baselines/order }
+      - run: test "${{ steps.changed.outcome }}" = failure && test -s "$RUNNER_TEMP/framestrip/action-changed/anomaly.png"
 
   audit:
     runs-on: ubuntu-latest

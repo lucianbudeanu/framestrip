@@ -41,16 +41,17 @@ it("fails without a baseline and leaves one to commit; then the same passes and 
 });
 
 /** The comments of one pull request, as GitHub keeps them. */
-let server, api, comments = [], status = 0;
+let server, api, comments = [], status = 0, viewer = "github-actions[bot]";
 beforeAll(async () => {
   server = createServer(async (q, r) => {
     let body = "";
     for await (const c of q) body += c;
     const send = (code, v) => { r.writeHead(code, { "content-type": "application/json" }); r.end(v === undefined ? "" : JSON.stringify(v)); };
+    if (q.url === "/graphql") return viewer ? send(200, { data: { viewer: { login: viewer } } }) : send(403, {});
     if (status) return send(status, {});
     const id = Number(/comments\/(\d+)$/.exec(q.url)?.[1]);
     if (q.method === "GET") return send(200, comments.slice((Number(/[?&]page=(\d+)/.exec(q.url)[1]) - 1) * 100).slice(0, 100));
-    if (q.method === "POST") { comments.push({ id: comments.length + 1000, user: { type: "Bot" }, body: JSON.parse(body).body }); return send(201, {}); }
+    if (q.method === "POST") { comments.push({ id: comments.length + 1000, user: { login: viewer || "github-actions[bot]" }, body: JSON.parse(body).body }); return send(201, {}); }
     if (q.method === "PATCH") { comments.find((c) => c.id === id).body = JSON.parse(body).body; return send(200, {}); }
     if (q.method === "DELETE") { comments = comments.filter((c) => c.id !== id); return send(204); }
   });
@@ -70,8 +71,8 @@ const pr = (bad, more = {}) => {
 };
 
 it("comments once, updates its own comment, and touches nobody else's", async () => {
-  const person = { id: 1, user: { type: "User" }, body: "<!-- framestrip:menu --> pasted" }, other = { id: 2, user: { type: "Bot" }, body: "<!-- framestrip:cart -->" };
-  comments = [person, other, ...Array.from({ length: 120 }, (_, i) => ({ id: i + 10, user: { type: "User" }, body: "talk" }))];
+  const person = { id: 1, user: { login: "someone" }, body: "<!-- framestrip:menu --> pasted" }, other = { id: 2, user: { login: "other[bot]" }, body: "<!-- framestrip:menu --> quoted" };
+  comments = [person, other, ...Array.from({ length: 120 }, (_, i) => ({ id: i + 10, user: { login: "someone" }, body: "talk" }))];
   const n = comments.length;
   expect(await comment(pr(false))).toBe("nothing to say");
   expect(comments).toHaveLength(n);
@@ -84,6 +85,13 @@ it("comments once, updates its own comment, and touches nobody else's", async ()
   expect(comments).toHaveLength(n + 1);
   expect(comments.at(-1).body).toContain("moves like the approved version");
   expect(comments.slice(0, 2)).toEqual([person, other]);
+  for (const who of ["a-person", ""]) { // a personal token, and a server that does not say who it is
+    viewer = who;
+    comments = [];
+    for (let i = 0; i < 3; i++) await comment(pr(true));
+    expect(comments).toHaveLength(1);
+  }
+  viewer = "github-actions[bot]";
 });
 
 it("a fork without the right to comment does not fail the job", async () => {
@@ -95,7 +103,7 @@ it("a fork without the right to comment does not fail the job", async () => {
 });
 
 it("with a gh that takes pictures, the picture is in the comment and the older one goes", async () => {
-  comments = [{ id: 5, user: { type: "Bot" }, body: "<!-- framestrip:menu --> old" }];
+  comments = [{ id: 5, user: { login: "github-actions[bot]" }, body: "<!-- framestrip:menu --> old" }];
   // `node pr comment 7 ...` runs the file called pr, on every system
   const e = pr(true, { FS_GH: process.execPath }), log = join(root, "gh.json");
   writeFileSync(join(e.FS_OUT, "pr"), `require("fs").writeFileSync(${JSON.stringify(log)}, JSON.stringify({ args: process.argv.slice(2), body: require("fs").readFileSync("comment.md", "utf8"), token: process.env.GH_TOKEN }))`);

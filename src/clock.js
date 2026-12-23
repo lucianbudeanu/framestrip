@@ -111,7 +111,14 @@ export function installClock(opts) {
     get: (D, k, r) => (k === "now" ? dateNow : Reflect.get(D, k, r)),
   });
   const tl = Object.getOwnPropertyDescriptor(AnimationTimeline.prototype, "currentTime");
-  Object.defineProperty(document.timeline, "currentTime", { configurable: true, get: () => (frozen ? now : tl?.get?.call(document.timeline)) });
+  Object.defineProperty(document.timeline, "currentTime", { configurable: true, get: () => (frozen ? now : tl?.get?.call(document.timeline) + skew) });
+  // after a capture the page counts from the virtual clock, and an animation may be started at that time
+  const st = Object.getOwnPropertyDescriptor(Animation.prototype, "startTime");
+  if (st?.get && st.set) Object.defineProperty(Animation.prototype, "startTime", {
+    configurable: true, enumerable: true,
+    get() { const v = st.get?.call(this); return typeof v === "number" && !frozen ? v + skew : v; },
+    set(v) { st.set?.call(this, typeof v === "number" && !frozen ? v - skew : v); },
+  });
 
   // ---- animations: once frozen, each one is paused and moved by hand
   /** @typedef {{ base: number, rec: AnimationRecord, done?: boolean }} Held */

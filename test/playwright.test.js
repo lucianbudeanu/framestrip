@@ -57,6 +57,11 @@ it.concurrent("an animation that was running goes on from where it was held", as
     expect(w).toBeLessThan(120);
     await page.waitForTimeout(400);
     expect(await width()).toBeGreaterThan(w + 12);
+    // libraries start an animation at the time of the frame, so all of the page's clocks have to agree
+    const t = await page.evaluate(async () => { const a = document.querySelector("#menu").animate({ opacity: [0, 1] }, 1000); await a.ready; a.startTime = document.timeline.currentTime; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); return { at: a.currentTime, off: Math.abs(document.timeline.currentTime - performance.now()) }; });
+    expect(t.at).toBeLessThan(300);
+    expect(t.at).toBeGreaterThanOrEqual(0);
+    expect(t.off).toBeLessThan(100);
   } finally { await page.close(); }
 });
 

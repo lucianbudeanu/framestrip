@@ -89,7 +89,7 @@ export async function record(page, run, o) {
   await page.evaluate(installProbe);
   await page.evaluate(() => { const w = /** @type {any} */ (window); w.__framestrip.freeze(); w.__framestrip.mark(); w.__framestripProbe.start(); });
   const wantShots = o.shots !== false;
-  const shoot = () => page.screenshot({ type: "jpeg", quality: o.everyFrame ? 96 : 85, caret: "initial", animations: "allow" });
+  const shoot = () => page.screenshot({ type: "jpeg", quality: o.everyFrame ? 96 : 85, caret: "hide", animations: "allow" });
   /** @type {Shot[]} */
   const shots = wantShots ? [{ t: 0, jpeg: await shoot() }] : [];
   const nav = page.url();

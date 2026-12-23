@@ -2,10 +2,12 @@
 
 /** @typedef {import("./report.js").Report} Report */
 
+/** GitHub turns an address into a link by itself. @param {string} s */
+const unlink = (s) => s.replace(/:\/\//g, ":\u200b//").replace(/www\./gi, (m) => `${m.slice(0, 3)}\u200b.`);
 /** @param {string} s */
-const plain = (s) => s.replace(/\s+/g, " ").replace(/[\\`*_[\]()<>|~#!]/g, "\\$&").replace(/@/g, "@\u200b").replace(/:\/\//g, ":\u200b//");
+const plain = (s) => unlink(s).replace(/\s+/g, " ").replace(/&/g, "&amp;").replace(/[\\`*_[\]()<>|~#!]/g, "\\$&").replace(/@/g, "@\u200b");
 /** @param {string} s */
-const code = (s) => `<code>${s.replace(/\s+/g, " ").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\|/g, "&#124;").replace(/[`*_[\]~\\@:]/g, (c) => `&#${c.charCodeAt(0)};`)}</code>`;
+const code = (s) => `<code>${unlink(s).replace(/\s+/g, " ").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\|/g, "&#124;").replace(/[`*_[\]~\\@:]/g, (c) => `&#${c.charCodeAt(0)};`)}</code>`;
 const LEVEL = { error: "🔴", warn: "🟠", info: "⚪" };
 
 /** What the comparison (or the capture alone) complains about. @param {Report} r */

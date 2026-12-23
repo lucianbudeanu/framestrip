@@ -88,9 +88,9 @@ export async function shrink(opener, shots, [w, h]) {
   }
 }
 
-/** For each pair of frames, the share of `area` that is different, 0 when nobody would notice. Compared in cells of 4 px, so
+/** For each pair of frames, the share of `area` that is different: 0 when nobody would notice, null when `except` leaves almost nothing to compare. Compared in cells of 4 px, so
  * that smoothing at the edge of a letter does not count. @param {Opener} opener @param {[Buffer, Buffer][]} pairs @param {{ x: number, y: number, w: number, h: number }} area
- * @param {Box[]} except  boxes to leave out @param {[number, number]} viewport @returns {Promise<number[]>} */
+ * @param {Box[]} except  boxes to leave out @param {[number, number]} viewport @returns {Promise<(number | null)[]>} */
 export async function compareFrames(opener, pairs, area, except, [vw, vh]) {
   const page = await opener.newPage(), CELL = 4;
   try {
@@ -106,13 +106,14 @@ export async function compareFrames(opener, pairs, area, except, [vw, vh]) {
         for (let y = 0; y < H * CELL && y < vh; y++) for (let x = 0; x < vw; x++) for (let k = 0; k < 3; k++) cells[(Math.floor(y / CELL) * W + Math.floor(x / CELL)) * 3 + k] += d[(y * vw + x) * 4 + k] / (CELL * CELL);
         return cells;
       }));
-      let all = 0, off = 0;
+      let all = 0, off = 0, skipped = 0;
       for (let y = Math.floor(area.y / CELL); y < Math.min(H, (area.y + area.h) / CELL); y++) for (let x = Math.floor(area.x / CELL); x < Math.min(W, (area.x + area.w) / CELL); x++) {
-        if (except.some(([l, t, w, h]) => x * CELL + CELL > l && x * CELL < l + w && y * CELL + CELL > t && y * CELL < t + h)) continue;
+        if (except.some(([l, t, w, h]) => x * CELL + CELL > l && x * CELL < l + w && y * CELL + CELL > t && y * CELL < t + h)) { skipped++; continue; }
         all++;
         const i = (y * W + x) * 3;
         if (Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) > 24) off++;
       }
+      if (all < 0.1 * (all + skipped)) return null;
       return off >= 6 ? off / all : 0;
     }, { pair: pair.map((p) => p.toString("base64")), area, except, vw, vh, CELL }));
     return out;

@@ -65,12 +65,12 @@ describe("numbers", () => {
 });
 
 it("the comment cannot be written by the page", ({ expect }) => {
-  const evil = '<img src=x onerror=1> | `a` @team ](http://x) <!-- framestrip:x -->';
+  const evil = '<img src=x onerror=1> | `a` @team &commat;team www.x.com ](http://x) <!-- framestrip:x -->';
   const report = { url: "", action: `click ${evil}`, viewport: [1, 1], start: 0, end: 100, cut: false, layoutShift: 0, motions: [], notes: [evil], findings: [{ rule: "jump", level: "error", element: evil, message: evil, fix: evil, at: [0, 17] }] };
   const md = toMarkdown(report, { name: "menu", image: "anomaly.png" }), row = md.split("\n").find((l) => l.startsWith("| 🔴"));
   expect(md.startsWith("<!-- framestrip:menu -->\n")).toBe(true);
   expect(md.match(/<!--/g)).toHaveLength(1);
-  expect(md.replace(/<\/?code>/g, "").replace("<!--", "")).not.toMatch(/(^|[^\\])<|@team|\]\(http/);
+  expect(md.replace(/<\/?code>/g, "").replace("<!--", "")).not.toMatch(/(^|[^\\])<|@team|\]\(http|&commat|www\.|:\/\//);
   expect(row.replace(/\\\|/g, "").split("|")).toHaveLength(7);
 });
 
@@ -130,6 +130,16 @@ describe("in a browser", () => {
     expect(changes(same)).toEqual([]);
     expect(same.report.notes.join()).toContain("in real time");
     expect(changes(further).length).toBeGreaterThan(0);
+  });
+
+  it.concurrent("pictures: coloured text and a caret are the same twice, a colour that comes after the motion is not", async ({ expect }) => {
+    const page = (name, css, js = "") => { const f = join(dir, `${name}.html`); writeFileSync(f, `<!doctype html><style>body{background:#fff;font:14px Arial}#m{width:300px;background:#fff;opacity:0;transition:opacity .3s,padding .3s}#m.on{opacity:1;padding:20px}#m a{display:block;color:#2563eb}input{font-size:32px}${css}</style><button id="open">x</button><div id="m"><a>Pricing and plans</a><a>Documentation</a><a>Customers</a><input id="i" value="text"></div><script>document.querySelector("#open").onclick=()=>{m.classList.add("on");i.focus();${js}}</script>`); return f; };
+    const a = { ...o(), settle: 100 }, base = join(dir, "text"), loop = join(dir, "loop"), wide = "@keyframes bg{to{background:#eef}}body{animation:bg 1s infinite alternate}";
+    await Promise.all([framestrip(page("p1", ""), { ...a, saveBaseline: base }), framestrip(page("p3", wide), { ...a, saveBaseline: loop })]);
+    const [same, red, covered] = await Promise.all([framestrip(page("p1", ""), { ...a, compareBaseline: base }), framestrip(page("p2", "", 'setTimeout(()=>{m.style.background="#d22"},380)'), { ...a, compareBaseline: base }), framestrip(page("p3", wide), { ...a, compareBaseline: loop })]);
+    expect(changes(same), same.text).toEqual([]);
+    expect(changes(red)).toEqual(["picture null"]);
+    expect(covered.report.notes.join()).toContain("something that loops covers the picture");
   });
 
   it("the command line: 0 for the same, 1 for a change, 2 for a question it cannot answer", async ({ expect }) => {

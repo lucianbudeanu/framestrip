@@ -82,7 +82,8 @@ export function toBaseline(c, browser = "") {
 /** Writes baseline.json and its frames, and removes the frames of the one it replaces. @param {Capture} c @param {string} dir @param {Opener} opener @param {string} browser */
 export async function saveBaseline(c, dir, opener, browser) {
   const out = resolve(dir), base = toBaseline(c, browser);
-  const shots = pickFrames(c.shots, c.analysis.end || c.duration, KEY_FRAMES), small = await shrink(opener, shots, c.viewport);
+  // the last one too: a colour can still change after everything has stopped moving
+  const shots = [...new Set([...pickFrames(c.shots, c.analysis.end || c.duration, KEY_FRAMES), ...c.shots.slice(-1)])], small = await shrink(opener, shots, c.viewport);
   mkdirSync(out, { recursive: true });
   for (const f of readdirSync(out)) if (/^frame-\d+\.jpg$/.test(f)) rmSync(join(out, f));
   base.frames = shots.map((s, i) => {
@@ -100,7 +101,7 @@ export const hasBaseline = (/** @type {string} */ dir) => existsSync(join(resolv
 /** @param {string} dir @returns {{ base: Baseline, frames: import("./capture.js").Shot[] }} */
 export function loadBaseline(dir) {
   const file = join(resolve(dir), FILE);
-  if (!existsSync(file)) throw new UserError(`there is no baseline in ${dir}. Record one from a version you like: the same command with --save-baseline ${dir}`);
+  if (!existsSync(file)) throw new UserError(`there is no baseline in ${dir}. Record one from a version you like: the same command with --save-baseline ${dir}, or updateBaseline: true in a Playwright test`);
   /** @type {Baseline} */
   let base;
   try { base = JSON.parse(readFileSync(file, "utf8")); } catch (e) { throw new UserError(`${file} is not valid JSON: ${e instanceof Error ? e.message : e}`); }
@@ -226,11 +227,16 @@ export async function checkBaseline(dir, c, opener) {
   const near = (/** @type {number} */ t) => c.shots.reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a));
   const x = Math.min(base.area.x, cropBox(c).x), y = Math.min(base.area.y, cropBox(c).y), now = cropBox(c);
   const area = { x, y, w: Math.max(base.area.x + base.area.w, now.x + now.w) - x, h: Math.max(base.area.y + base.area.h, now.y + now.h) - y };
-  const loops = c.analysis.motions.filter((m) => m.loops).flatMap((m) => c.data.tracks[m.track]?.boxes.filter((b) => !!b) ?? []); // where a loop stands is chance
-  const share = await compareFrames(opener, frames.map((f) => [f.jpeg, near(f.t).jpeg]), area, loops, c.viewport);
-  if (c.action !== "page load" && share[0] > 0) notes.push("the page already looked different before the action, so only the motion was compared and not the pictures");
+  const loops = c.analysis.motions.filter((m) => m.loops).flatMap((m) => (/^(body|html)$/.test(kindOf(m.element).split(/[.:]/)[0]) ? [/** @type {[number, number, number, number]} */ ([0, 0, ...c.viewport])] : c.data.tracks[m.track]?.boxes.filter((b) => !!b) ?? [])); // where a loop stands is chance, and the background of the body is painted everywhere
+  const mine = await shrink(opener, frames.map((f) => near(f.t)), c.viewport); // saved the same way, or coloured text would differ
+  const share = await compareFrames(opener, frames.map((f, i) => [f.jpeg, mine[i]]), area, loops, c.viewport);
+  if (share.some((s) => s === null)) {
+    notes.push("something that loops covers the picture, so only the motion was compared and not the pictures");
+    return { base, frames, changes, notes };
+  }
+  if (c.action !== "page load" && Number(share[0]) > 0) notes.push("the page already looked different before the action, so only the motion was compared and not the pictures");
   else {
-    const worst = Math.max(...share), i = share.indexOf(worst);
+    const worst = Math.max(...share.map(Number)), i = share.indexOf(worst);
     if (worst > 0) changes.push({ kind: "picture", level: "warn", element: null, message: `everything moves as approved, but at ${Math.round(frames[i].t)} ms ${worst < 0.01 ? "under 1" : Math.round(worst * 100)}% of the picture is different`, fix: "look for a colour, a text or the order of layers; if this is what you want, record the baseline again", at: [Math.round(frames[Math.max(0, i - 1)].t), Math.round(frames[i].t)] });
   }
   return { base, frames, changes, notes };

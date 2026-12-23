@@ -66,12 +66,16 @@ export async function comment(env) {
       if (!r.ok) throw new Error(`GitHub answered ${r.status}${r.status === 403 ? "; the job needs `permissions: pull-requests: write`, and a pull request from a fork never has it" : ""}`);
       return r.status === 204 ? null : r.json();
     };
+    // who this token is; the job's own token answers here too, while GET /user refuses it
+    const plainName = (/** @type {string} */ s) => s.replace(/\[bot\]$/, "");
+    const me = await fetch(env.GITHUB_GRAPHQL_URL ?? `${env.GITHUB_API_URL}/graphql`, { method: "POST", headers: { authorization: `Bearer ${env.GH_TOKEN}`, "content-type": "application/json" }, body: '{"query":"{viewer{login}}"}', signal: AbortSignal.timeout(20000) })
+      .then(async (r) => plainName((await r.json()).data.viewer.login)).catch(() => "github-actions");
     const mine = async () => {
       const found = [];
       for (let page = 1; page <= 10; page++) {
         const list = await api("GET", `${number}/comments?per_page=100&page=${page}`);
         // only its own: anybody can paste the marker
-        found.push(...list.filter((c) => c.user?.type === "Bot" && c.body?.startsWith(marker(name))).map((c) => c.id));
+        found.push(...list.filter((c) => plainName(c.user?.login ?? "") === me && c.body?.startsWith(marker(name))).map((c) => c.id));
         if (list.length < 100) break;
       }
       return found;

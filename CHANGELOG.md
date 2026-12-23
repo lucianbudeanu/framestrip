@@ -15,6 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- The blinking text caret is left out of the frames. It runs in real time, so two captures of the same page could differ.
 - MCP: the text is one line per finding, with the selector, the window and the property. It had every motion with its easing, which `detail: "full"` still gives.
 
 - framestrip is on npm, so `npx framestrip` works without git.

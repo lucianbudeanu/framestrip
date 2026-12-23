@@ -240,6 +240,7 @@ const { report, png } = await framestrip("http://localhost:3000", { action: pars
 ## Known limits
 
 - Videos, content inside iframes and the browser's own smooth scrolling keep running in real time. For smooth scrolling a baseline compares only where it ends.
+- After a capture in a Playwright test, a CSS animation that was running no longer listens to `animation-play-state`.
 - The network is real too. If the motion waits for a request, mock it, or the two captures may differ.
 - Elements in a Shadow DOM are in the frames, but they are not measured.
 - Canvas and WebGL are in the frames, but there are no elements in them to measure.

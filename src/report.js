@@ -62,7 +62,7 @@ export async function framestrip(target, o = {}) {
 export function moves(m) {
   // A loop has no end, and a slow one (or one on ::before) hardly shows in the captured time: what it animates tells.
   if (m.loops && m.properties.some((p) => MOVES.test(p))) return true;
-  if (m.driver === "instant" || m.driver === "layout" || m.end - m.start <= 50) return false;
+  if (m.driver === "instant" || m.driver === "layout" || (m.driver !== "scroll" && m.end - m.start <= 50)) return false;
   // `via`: it went somewhere and came back, so from and to can be the same
   return m.channels.some((c) => c.name !== "opacity" && Math.max(Math.abs(c.to - c.from), c.via === null ? 0 : Math.abs(c.via - c.from)) > (c.name === "scale" ? 0.02 : 2));
 }
@@ -95,7 +95,7 @@ export function describeMotion(m) {
     .filter((p) => !["transform", "opacity", "translate", "scale", "rotate", "mix-blend-mode"].includes(p));
   if (!parts.length && quiet.length) parts.push(quiet.join(", "));
   if (m.appears && !parts.length) parts.push(m.appears === "in" ? "appears" : "disappears");
-  const how = { "css-transition": "css transition", "css-animation": "css animation", "web-animation": "web animation", script: "moved by script", layout: "pushed by layout", instant: "in one frame" }[m.driver];
+  const how = { "css-transition": "css transition", "css-animation": "css animation", "web-animation": "web animation", script: "moved by script", layout: "pushed by layout", instant: "in one frame", scroll: "smooth scroll, in real time" }[m.driver];
   return [...parts, ...(m.easing ? [m.easing] : []), how].join(", ");
 }
 

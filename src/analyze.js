@@ -16,9 +16,10 @@
 /**
  * @typedef {object} Motion
  * @property {string} element
- * @property {"css-transition" | "css-animation" | "web-animation" | "script" | "layout" | "instant"} driver
+ * @property {"css-transition" | "css-animation" | "web-animation" | "script" | "layout" | "instant" | "scroll"} driver
  *   script: moved over several frames with no browser animation on it (GSAP, rAF, ...);
- *   layout: pushed by something else; instant: changed within one frame
+ *   layout: pushed by something else; instant: changed within one frame;
+ *   scroll: moved by the browser's own smooth scrolling, which does not run on the page's clock
  * @property {string[]} properties
  * @property {string | null} easing
  * @property {number} start       ms after the action
@@ -156,7 +157,7 @@ export function analyze(data, o = {}) {
     const byScript = tweened(t);
     const layoutMover = !byScript.length && tracks.some((q) => q !== t && ((byTrack.get(q.id) ?? []).some((a) => a.properties.some(isLayoutProperty)) || tweened(q).some(isLayoutProperty)));
     /** @type {Motion["driver"]} */
-    const driver = own.length ? (finite[0] ?? own[0]).kind : last - first <= 1 ? "instant" : layoutMover && !fadesAlone ? "layout" : "script";
+    const driver = own.length ? (finite[0] ?? own[0]).kind : (t.rides?.length ?? 0) >= 0.8 * (last - first || 1) ? "scroll" : last - first <= 1 ? "instant" : layoutMover && !fadesAlone ? "layout" : "script";
     motions.push({
       element: t.label, driver, properties: [...new Set([...own.flatMap((a) => a.properties), ...(driver === "script" ? byScript : [])])].map(kebab), easing: shortEasing((finite[0] ?? own[0])?.easing),
       start: round(start), end: round(end), loops, appears: !had && has ? "in" : had && !has ? "out" : null, channels, track: t.id,
@@ -284,7 +285,7 @@ function hiddenCause(tracks, s) {
 /** One frame that covers most of the distance, in an element that otherwise moves smoothly.
  * @param {Track} t @param {number[]} times @param {Anim[]} own @param {number} step @returns {Finding | null} */
 function findJump(t, times, own, step) {
-  const pos = t.boxes.map((b) => (b ? [b[0] + b[2] / 2, b[1] + b[3] / 2] : null)), out = hidden(t);
+  const pos = t.boxes.map((b) => (b ? [b[0] + b[2] / 2, b[1] + b[3] / 2] : null)), out = [...hidden(t), ...(t.rides ?? [])];
   const d = pos.map((p, i) => { const q = pos[i - 1]; return p && q && !out.includes(i) ? Math.hypot(p[0] - q[0], p[1] - q[1]) : 0; });
   const moving = d.filter((v) => v > 0.05).length, total = d.reduce((a, b) => a + b, 0), worst = Math.max(...d), i = d.indexOf(worst);
   if (moving < 4 || worst < 12) return null;

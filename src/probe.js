@@ -12,6 +12,7 @@
  * @property {number[]} [swapped]       samples in which its own text or children were replaced
  * @property {number[]} [unseen]        samples in which it changed and nobody could tell: clipped, off screen or transparent before and after, or an endless strip starting over on a copy
  * @property {Record<number, [number, number, number, number][]>} [reach]  per sample with a sudden change: where it showed before and after, children outside its own box included
+ * @property {number[]} [rides]         samples in which nothing but the browser's own smooth scrolling moved it; that runs in real time, not on the clock
  * @property {number[]} [still]         samples in which it changed but the picture did not, see picture.js
  * @property {Record<string, number>} [scripted]   inline style properties a script rewrote, and in how many samples
  * @property {(number | null)[]} [angle]   degrees, for elements whose transform is animated by the browser
@@ -39,7 +40,7 @@ export function installProbe() {
     return `${tag}${cls}${nth}${text && text.length <= 24 ? ` "${text}"` : ""}`;
   };
 
-  /** @typedef {{ el: Element, boxes: Track["boxes"], opacity: (number | null)[], angle: (number | null)[], swapped: number[], unseen: number[], reach?: Track["reach"], scripted: Record<string, number>, inline: Record<string, string>, changed: boolean }} Raw */
+  /** @typedef {{ el: Element, boxes: Track["boxes"], opacity: (number | null)[], angle: (number | null)[], swapped: number[], unseen: number[], rides: number[], reach?: Track["reach"], scripted: Record<string, number>, inline: Record<string, string>, changed: boolean }} Raw */
   /** @type {Map<Element, Raw>} */
   const raws = new Map();
   /** @type {number[]} */
@@ -53,6 +54,23 @@ export function installProbe() {
   const swapped = new Set();
   /** @type {Set<Node>} */
   const styled = new Set();
+  /** Where everything that can scroll stood in the last sample, and how far it went since. @type {Map<Element, { x: number, y: number, dx: number, dy: number }>} */
+  const scrollers = new Map();
+  let smooth = false; // the page asked for `behavior: "smooth"` during this capture
+  for (const [on, names] of /** @type {[any, string[]][]} */ ([[Element.prototype, ["scrollIntoView", "scrollTo", "scrollBy", "scroll"]], [w, ["scrollTo", "scrollBy", "scroll"]]])) for (const name of names) {
+    const native = on[name];
+    if (native.framestrip) continue; // a second capture in the same page
+    on[name] = Object.assign(/** @this {unknown} @param {any[]} a */ function (...a) { if (a[0]?.behavior === "smooth") w.__framestripProbe?.smooth(); return native.apply(this, a); }, { framestrip: true });
+  }
+  const readScroll = () => { for (const [el, s] of scrollers) { const { scrollLeft: x, scrollTop: y } = el; s.dx = x - s.x; s.dy = y - s.y; s.x = x; s.y = y; } };
+  /** Moved exactly as far as the browser scrolled it. @param {Raw} t @param {number} i */
+  const rides = (t, i) => {
+    const a = t.boxes[i - 1], b = t.boxes[i];
+    let dx = 0, dy = 0;
+    for (const [el, s] of scrollers) if ((s.dx || s.dy) && el !== t.el && el.contains(t.el) && (smooth || getComputedStyle(el).scrollBehavior === "smooth")) { dx += s.dx; dy += s.dy; }
+    if (t.el === document.documentElement || !a || !b || !(dx || dy)) return false;
+    return Math.abs(b[0] - a[0] + dx) <= 1 && Math.abs(b[1] - a[1] + dy) <= 1;
+  };
   const noteSwaps = (/** @type {MutationRecord[]} */ list) => { for (const m of list) if (m.type === "attributes") styled.add(m.target); else swapped.add(m.type === "characterData" ? m.target.parentNode : m.target); };
   const mo = new MutationObserver(noteSwaps);
   const noteShifts = (/** @type {any[]} */ list) => { for (const e of list) shifts.push({ e, sample: times.length - 1 }); };
@@ -159,7 +177,7 @@ export function installProbe() {
       let t = raws.get(el);
       if (!t) {
         if (!shown && i > 0) continue;
-        t = { el, boxes: Array(i).fill(null), opacity: Array(i).fill(null), angle: [], swapped: [], unseen: [], scripted: {}, inline: {}, changed: false };
+        t = { el, boxes: Array(i).fill(null), opacity: Array(i).fill(null), angle: [], swapped: [], unseen: [], rides: [], scripted: {}, inline: {}, changed: false };
         raws.set(el, t);
       }
       /** @type {[number, number, number, number] | null} */
@@ -182,7 +200,9 @@ export function installProbe() {
     }
     for (const el of swapped) raws.get(/** @type {Element} */ (el))?.swapped.push(i);
     swapped.clear();
+    readScroll();
     if (now.length) {
+      for (const t of now) if (rides(t, i)) t.rides.push(i);
       const before = sight(i - 1), after = sight(i);
       for (const t of now) {
         // a slide that wraps around was leaving the view in this very frame: judge it one step of its own speed further
@@ -213,6 +233,9 @@ export function installProbe() {
       shifts = [];
       swapped.clear();
       styled.clear();
+      smooth = false;
+      scrollers.clear();
+      for (const el of document.querySelectorAll("*")) if (el === document.scrollingElement || ((el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth) && getComputedStyle(el).overflow !== "visible")) scrollers.set(el, { x: el.scrollLeft, y: el.scrollTop, dx: 0, dy: 0 });
       mo.observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["style"] });
       try {
         po?.disconnect();
@@ -222,6 +245,7 @@ export function installProbe() {
       sample();
     },
     sample,
+    smooth() { smooth = true; },
     /** @returns {ProbeData} */
     finish() {
       if (po) noteShifts(po.takeRecords());
@@ -233,7 +257,7 @@ export function installProbe() {
       const tracks = kept.map((t, id) => {
         let p = t.el.parentElement;
         while (p && !ids.has(p)) p = p.parentElement;
-        return { id, label: label(t.el), parent: p ? ids.get(p) ?? null : null, boxes: t.boxes, opacity: t.opacity, ...(t.swapped.length ? { swapped: t.swapped } : {}), ...(t.unseen.length ? { unseen: t.unseen } : {}), ...(t.reach ? { reach: t.reach } : {}), ...(Object.keys(t.scripted).length ? { scripted: t.scripted } : {}), ...(t.angle.length ? { angle: times.map((_, i) => t.angle[i] ?? null) } : {}) };
+        return { id, label: label(t.el), parent: p ? ids.get(p) ?? null : null, boxes: t.boxes, opacity: t.opacity, ...(t.swapped.length ? { swapped: t.swapped } : {}), ...(t.unseen.length ? { unseen: t.unseen } : {}), ...(t.reach ? { reach: t.reach } : {}), ...(t.rides.length ? { rides: t.rides } : {}), ...(Object.keys(t.scripted).length ? { scripted: t.scripted } : {}), ...(t.angle.length ? { angle: times.map((_, i) => t.angle[i] ?? null) } : {}) };
       });
       return {
         times, tracks, truncated,

@@ -39,6 +39,7 @@ export function installClock(opts) {
     reverse: Animation.prototype.reverse,
   };
 
+  const EPS = 0.01; // three steps of 1000/60 are 50 ms, whatever the last decimals say: a timer due then fires in that frame, always
   let frozen = false;
   let now = 0; // virtual performance.now(), once frozen
   let epoch = 0; // Date.now() at virtual now = 0
@@ -160,7 +161,7 @@ export function installClock(opts) {
       const end = Number(an.effect?.getComputedTiming().endTime ?? 0);
       try {
         // finish() rather than currentTime = end: it fires transitionend / animationend / onfinish
-        if (an.playbackRate >= 0 ? t >= end : t <= 0) { h.done = true; an.finish(); } else an.currentTime = t;
+        if (an.playbackRate >= 0 ? t >= end - EPS : t <= EPS) { h.done = true; an.finish(); } else an.currentTime = t;
       } catch { h.done = true; }
     }
   };
@@ -189,9 +190,9 @@ export function installClock(opts) {
       for (let guard = 0; guard < 2000; guard++) {
         /** @type {Timer | undefined} */
         let next;
-        for (const t of timers.values()) if (t.at <= end && (!next || t.at < next.at || (t.at === next.at && t.id < next.id))) next = t;
+        for (const t of timers.values()) if (t.at <= end + EPS && (!next || t.at < next.at || (t.at === next.at && t.id < next.id))) next = t;
         if (!next) break;
-        now = Math.max(now, next.at);
+        now = Math.min(end, Math.max(now, next.at));
         if (next.every !== undefined) next.at = now + next.every; else timers.delete(next.id);
         call(next.fn, next.args);
         adopt(true); // an animation started by this timer starts at the timer's time

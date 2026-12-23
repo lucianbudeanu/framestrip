@@ -95,6 +95,9 @@ group("what only looks like a bug", () => {
     const hidden = d();
     hidden.tracks[0].unseen = [9];
     expect(rules(analyze(hidden))).toEqual([]);
+    const scrolled = d(); // the browser scrolls in real time, so a busy computer skips a part of the way
+    scrolled.tracks[0].rides = [9];
+    expect(rules(analyze(scrolled))).toEqual([]);
   });
   it("a delay on hover or while typing is a note, on a click it is a warning, and a colour change is an answer", () => {
     const d = samples([{ label: "#tip", at: (t) => ({ o: ramp(t, 0, 1, 300, 450) }) }]);

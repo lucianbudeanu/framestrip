@@ -249,3 +249,10 @@ it.concurrent("an endless strip whose copies look different does not start over 
   expect(rules(bad.analysis)).toContain("jump");
   expect(rules(good.analysis)).not.toContain("jump");
 });
+
+it.concurrent("a timer that is due on a frame always fires in that frame", async ({ expect }) => {
+  const f = page("due", `<button id="b">x</button><div id="t" style="width:50px;height:50px"></div><script>b.onclick=()=>{for(const [d,x] of [[50,20],[200,60],[350,100]])setTimeout(()=>{t.style.marginLeft=x+"px"},d)}</script>`);
+  const runs = await Promise.all([0, 13, 27, 41, 58].map((settle) => capture(f, { browser, action: parseAction("click:#b"), settle, shots: false })));
+  const steps = runs.map((r) => { const t = r.data.tracks.find((q) => q.label === "#t"); return r.data.times.filter((_, i) => i > 0 && t.boxes[i][0] !== t.boxes[i - 1][0]).map(Math.round).join(); });
+  expect(new Set(steps)).toEqual(new Set(["50,200,350"]));
+});

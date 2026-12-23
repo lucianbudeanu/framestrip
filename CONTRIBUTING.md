@@ -21,9 +21,13 @@ You need Node 20.11+ and Chrome, Edge, or `npx playwright-core install chromium`
 | `src/probe.js` | Runs inside the page: reads boxes, opacity and rotation after each step |
 | `src/capture.js` | Opens the page, does the action, steps the clock, takes screenshots |
 | `src/analyze.js` | Turns samples into motions and findings. No browser, so it is easy to test |
+| `src/picture.js` | Compares frames: did a change show at all, and does a frame look like the approved one |
+| `src/baseline.js` | Saves an approved motion as files, and says what a new capture does differently |
 | `src/strip.js` | Lays out the image as HTML and photographs it |
+| `src/anomaly.js`, `src/comment.js` | The picture and the Markdown for a pull request |
 | `src/report.js` | The text, the JSON, and `framestrip()` that ties it together |
-| `src/cli.js`, `src/mcp.js` | The two ways in |
+| `src/cli.js`, `src/mcp.js`, `src/playwright.js` | The three ways in |
+| `action.yml`, `scripts/action.mjs` | The GitHub Action. The script runs without GitHub in `test/action.test.js` |
 
 `clock.js` and `probe.js` are serialised into the page, so their functions cannot use anything from outside themselves.
 

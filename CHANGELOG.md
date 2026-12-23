@@ -4,7 +4,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Baselines: `--save-baseline <dir>` keeps an approved motion as plain files, and `--compare-baseline <dir>` exits with 1 when it moves differently: another time, distance or path, an element that stopped or started, a new finding, or another picture when the numbers agree.
+- `anomaly.png`, the frames around each problem with the approved ones underneath, and `comment.md`, the same for a pull request. `--pr` writes them without a baseline.
+- The GitHub Action takes `baseline`, and keeps one comment on the pull request up to date.
+- `framestrip/playwright`: `installFramestrip(page)` and `captureMotion(page, action)` for a page that a Playwright test already has open. The page's clock goes on afterwards.
+- Findings carry `at` (the time window), `selector` and `property`.
+- MCP: `image: false` for a cheap second look, and `detail: "full"`.
+
 ### Changed
+
+- MCP: the text is one line per finding, with the selector, the window and the property. It had every motion with its easing, which `detail: "full"` still gives.
 
 - framestrip is on npm, so `npx framestrip` works without git.
 - Every frame of the first second gets a screenshot (it was every second one after 400 ms), so a long capture takes a little longer.
@@ -19,6 +30,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `late-response` ignored a click that was answered by a colour or a pressed state, and counted an animation nobody can see as an answer.
 - `nothing-moved` gave up after 250 ms, although a timer set by the click was still due. It now waits up to a second for the first change, and says how long it waited.
 - A script that tweens `height`, `margin` or `top` and pushes the page is reported as `layout-property`, like the CSS version.
+
 - `jump` could be reported for the browser's own smooth scrolling on a busy computer, because that runs in real time. Such a move is now called what it is.
 - A timer that was due exactly on a frame fired in that frame or in the next one, depending on the last decimals of the clock. It is always that frame now.
 

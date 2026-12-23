@@ -98,7 +98,7 @@ export async function capture(target, o = {}) {
     const data = await page.evaluate(() => /** @type {any} */ (window).__framestripProbe.finish());
     const about = { interaction: !onLoad, action: action.type, painted: firstPaint(shots) };
     let analysis = analyze(data, about);
-    if (analysis.findings.some((f) => /^(flicker|jump|layout-shift)$/.test(f.rule)) && await markStill(browser, shots, data, viewport)) analysis = analyze(data, about);
+    if (analysis.findings.some((f) => /^(flicker|jump|layout-shift)$/.test(f.rule)) && await markStill(browser, shots, data, viewport, new Set(analysis.findings.map((f) => f.element)))) analysis = analyze(data, about);
     if (data.truncated) notes.push("the page has over 4000 elements; only the first 4000 were measured");
     if (data.scrollDriven) notes.push(`${data.scrollDriven} scroll-driven animation(s) follow the scroll position, not the clock`);
     const cut = !o.duration && !done, duration = Math.round(Math.min(i, steps) * STEP);

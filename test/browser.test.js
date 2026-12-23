@@ -222,3 +222,30 @@ it.concurrent.skipIf(!hasFfmpeg)("saves the motion as a 60 fps video with every 
 it.concurrent("says which video names work before it starts", async ({ expect }) => {
   await expect(framestrip("examples/demo.html", { browser, video: "clip.avi" })).rejects.toThrow(".mp4, .webm or .gif");
 });
+
+// What people can see must not be taken for something nobody can see.
+const BACK = "@keyframes m{from{translate:0 0}to{translate:200px 0}}.go{animation:m .3s}", FLICK = "@keyframes f{from{opacity:0}to{opacity:1}}.go{animation:f .2s .1s}";
+const BLUE = "width:100px;height:80px;background:#36c";
+const visible = {
+  "a jump in a wrapper without a height": ["jump", `<style>${BACK}#t{position:relative}#k{position:absolute;${BLUE}}</style>`, `<div id="t"><div id="k"></div></div>`],
+  "a jump that shows only outside the wrapper": ["jump", `<style>${BACK}#t{position:relative;height:20px;width:200px}#k{position:absolute;top:40px;${BLUE}}</style>`, `<div id="t"><div id="k"></div></div>`],
+  "a flicker in a wrapper without a height": ["flicker", `<style>${FLICK}#t{position:relative}#k{position:absolute;${BLUE}}</style>`, `<div id="t"><div id="k"></div></div>`],
+  "a flicker below a header that clips on one axis": ["flicker", `<style>${FLICK}#h{overflow-x:clip;height:40px;position:relative;background:#eee}#t{position:absolute;top:50px;${BLUE}}</style>`, `<div id="h"><div id="t">menu</div></div>`],
+  "a flicker of HTML inside an SVG": ["flicker", `<style>${FLICK}#t{${BLUE}}</style>`, `<svg width="300" height="200"><foreignObject width="300" height="200"><div id="t">x</div></foreignObject></svg>`],
+  "a flicker in a hidden parent": ["flicker", `<style>${FLICK}#h{overflow:hidden;visibility:hidden}#t{visibility:visible;${BLUE}}</style>`, `<div id="h"><div id="t">x</div></div>`],
+  "a flicker of a very pale panel": ["flicker", `<style>${FLICK}#t{width:300px;height:180px;background:#f9fafb}</style>`, `<div id="t"></div>`],
+};
+for (const [name, [rule, css, html]] of Object.entries(visible)) it.concurrent(`sees ${name}`, async ({ expect }) => {
+  const f = page(`seen-${name.replace(/\W/g, "-")}`, `${css}<button id="b">x</button>${html}<script>b.onclick=()=>t.classList.add("go")</script>`);
+  expect(rules((await capture(f, { browser, action: parseAction("click:#b"), settle: 100, viewport: [600, 500] })).analysis)).toContain(rule);
+});
+
+it.concurrent("an endless strip whose copies look different does not start over unnoticed", async ({ expect }) => {
+  const strip = (hot) => page(`strip-${hot}`, `<style>#v{width:400px;height:90px;overflow:hidden}#s{display:flex;width:max-content}#s div{box-sizing:border-box;width:200px;height:90px;flex:none;background:#eee}#s .hot{border:12px solid #c00}</style>
+    <button id="b">x</button><div id="v"><div id="s">${[0, 1, 2, 3, 4, 5].map((i) => `<div${i === hot ? ' class="hot"' : ""}></div>`).join("")}</div></div><script>const put=d=>{s.style.transform="translateX("+-(d%600)+"px)"};put(420);
+    b.onclick=()=>{const t0=performance.now();requestAnimationFrame(function f(n){const k=Math.min(1,(n-t0)/500);put(420+400*k);if(k<1)requestAnimationFrame(f)})}</script>`);
+  const o = { browser, action: parseAction("click:#b"), settle: 100, viewport: [600, 500] };
+  const [bad, good] = await Promise.all([capture(strip(3), o), capture(strip(-1), o)]);
+  expect(rules(bad.analysis)).toContain("jump");
+  expect(rules(good.analysis)).not.toContain("jump");
+});

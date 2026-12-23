@@ -235,10 +235,11 @@ const hidden = (t) => [...(t.unseen ?? []), ...(t.still ?? [])];
 export function findDip(seen, step, unseen = []) {
   const before = running(seen, Math.max), after = running([...seen].reverse(), Math.max).reverse();
   const low = seen.map((v, i) => Math.min(before[i], after[i]) - v > 0.3);
-  /** One frame that changes far more than the frames around it, in the same direction. @param {number} i @param {1 | -1} way */
+  /** One frame, or two in a row, that change far more than the frames around them, in the same direction. @param {number} i @param {1 | -1} way */
   const cut = (i, way) => {
     const d = (/** @type {number} */ k) => (k > 0 && k < seen.length ? Math.max(0, way * (seen[k] - seen[k - 1])) : 0);
-    return !unseen.includes(i) && d(i) > 0.3 && d(i) >= 3 * Math.max(d(i - 1), d(i + 1));
+    if (unseen.includes(i)) return false;
+    return (d(i) > 0.3 && d(i) >= 3 * Math.max(d(i - 1), d(i + 1))) || (d(i) + d(i + 1) > 0.6 && d(i) + d(i + 1) >= 6 * Math.max(d(i - 1), d(i + 2)));
   };
   for (let a = 0; a < seen.length; a++) {
     if (!low[a]) continue;

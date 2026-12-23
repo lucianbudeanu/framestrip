@@ -11,6 +11,7 @@
  * @property {(number | null)[]} opacity
  * @property {number[]} [swapped]       samples in which its own text or children were replaced
  * @property {number[]} [unseen]        samples in which it changed and nobody could tell: clipped, off screen or transparent before and after, or an endless strip starting over on a copy
+ * @property {Record<number, [number, number, number, number][]>} [reach]  per sample with a sudden change: where it showed before and after, children outside its own box included
  * @property {number[]} [still]         samples in which it changed but the picture did not, see picture.js
  * @property {Record<string, number>} [scripted]   inline style properties a script rewrote, and in how many samples
  * @property {(number | null)[]} [angle]   degrees, for elements whose transform is animated by the browser
@@ -38,7 +39,7 @@ export function installProbe() {
     return `${tag}${cls}${nth}${text && text.length <= 24 ? ` "${text}"` : ""}`;
   };
 
-  /** @typedef {{ el: Element, boxes: Track["boxes"], opacity: (number | null)[], angle: (number | null)[], swapped: number[], unseen: number[], scripted: Record<string, number>, inline: Record<string, string>, changed: boolean }} Raw */
+  /** @typedef {{ el: Element, boxes: Track["boxes"], opacity: (number | null)[], angle: (number | null)[], swapped: number[], unseen: number[], reach?: Track["reach"], scripted: Record<string, number>, inline: Record<string, string>, changed: boolean }} Raw */
   /** @type {Map<Element, Raw>} */
   const raws = new Map();
   /** @type {number[]} */
@@ -76,7 +77,9 @@ export function installProbe() {
       if (!c) {
         const cs = getComputedStyle(p);
         c = clip(p);
-        if (cs.overflowX !== "visible" || cs.overflowY !== "visible") c = cut(c, edges(p) ?? [0, 0, 0, 0]);
+        const e = edges(p); // none for a parent that was not measured: its children can still show
+        if (e && cs.overflowX !== "visible") c = cut(c, [e[0], c[1], e[2], c[3]]);
+        if (e && cs.overflowY !== "visible") c = cut(c, [c[0], e[1], c[2], e[3]]); // `clip` works on one axis alone
         inner.set(p, c);
       }
       return c;
@@ -87,19 +90,31 @@ export function installProbe() {
       if (a === undefined) alphas.set(el, a = (raws.get(el)?.opacity[k] ?? 1) * (el.parentElement ? alpha(el.parentElement) : 1));
       return a;
     };
-    return (/** @type {Element} */ el, /** @type {[number, number]} */ [dx, dy]) => {
+    /** The part of its own box that shows. @param {Element} el @param {[number, number]} shift @returns {Edges | null} */
+    const part = (el, [dx, dy]) => {
       const b = edges(el);
-      if (!b || alpha(el) <= 0.1) return false;
+      if (!b || alpha(el) <= 0.1) return null;
       const v = cut([b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy], clip(el));
-      return v[2] - v[0] > 1 && v[3] - v[1] > 1;
+      return v[2] - v[0] > 1 && v[3] - v[1] > 1 ? v : null;
     };
+    /** Children can show outside their parent: a wrapper without a height is still something people see.
+     * @param {Element} el @param {[number, number]} shift @returns {boolean} */
+    const seen = (el, shift) => !!part(el, shift) || [...el.children].some((k) => seen(k, shift));
+    /** All that shows of it and of what is in it. @param {Element} el @returns {Edges | null} */
+    const reach = (el) => {
+      let all = part(el, [0, 0]);
+      for (const k of el.querySelectorAll("*")) { const v = raws.has(k) ? part(k, [0, 0]) : null; if (v) all = all ? [Math.min(all[0], v[0]), Math.min(all[1], v[1]), Math.max(all[2], v[2]), Math.max(all[3], v[3])] : v; }
+      return all;
+    };
+    return { seen, reach };
   };
 
   /** What an element shows, whatever its id or position. @param {Element} el */
-  const looks = (el) => {
-    const cs = getComputedStyle(el), img = /** @type {HTMLImageElement} */ (el);
-    return [el.tagName, el.innerHTML, img.currentSrc ?? "", cs.color, cs.backgroundColor, cs.backgroundImage, cs.opacity].join("|");
-  };
+  const looks = (el) => [el.innerHTML, ...[el, ...el.querySelectorAll("*")].slice(0, 40).map((e) => {
+    const cs = getComputedStyle(e);
+    return [e.tagName, /** @type {HTMLImageElement} */ (e).currentSrc ?? "", cs.color, cs.backgroundColor, cs.backgroundImage, cs.opacity, cs.boxShadow, cs.borderRadius,
+      cs.borderTopWidth, cs.borderTopColor, cs.borderRightWidth, cs.borderRightColor, cs.borderBottomWidth, cs.borderBottomColor, cs.borderLeftWidth, cs.borderLeftColor].join("|");
+  })].join("||");
   /** An endless strip starts over while a copy of the same content is in view: the element leaps, the picture just moves on.
    * True when everything in view after the leap was already there one ordinary step before it, and the other way around.
    * @param {Raw} t @param {number} i @param {number} vx @param {number} vy @param {ReturnType<typeof sight>} before @param {ReturnType<typeof sight>} after */
@@ -109,7 +124,7 @@ export function installProbe() {
     if ([...t.el.childNodes].some((n) => n.nodeType === 3 && n.nodeValue?.trim())) return false; // its own text leaps with it
     const kids = [...t.el.children].flatMap((el) => { const was = raws.get(el)?.boxes[i - 1], is = raws.get(el)?.boxes[i]; return was && is ? [{ el, was, is }] : []; });
     // what this very step brings into view, or takes out of it, has no copy
-    const shown = kids.filter((k) => after(k.el, [-vx, -vy])), left = kids.filter((k) => before(k.el, [vx, vy]));
+    const shown = kids.filter((k) => after.seen(k.el, [-vx, -vy])), left = kids.filter((k) => before.seen(k.el, [vx, vy]));
     const same = (/** @type {typeof kids[0]} */ p, /** @type {typeof kids[0]} */ q, /** @type {number} */ dx, /** @type {number} */ dy) =>
       Math.abs(q.is[0] - p.was[0] - dx) < 1 && Math.abs(q.is[1] - p.was[1] - dy) < 1 && Math.abs(q.is[2] - p.was[2]) < 1 && Math.abs(q.is[3] - p.was[3]) < 1 && looks(p.el) === looks(q.el);
     return shown.length > 0 && kids.some((k) => {
@@ -172,7 +187,13 @@ export function installProbe() {
       for (const t of now) {
         // a slide that wraps around was leaving the view in this very frame: judge it one step of its own speed further
         const a = t.boxes[i - 2], b = t.boxes[i - 1], vx = a && b ? b[0] - a[0] : 0, vy = a && b ? b[1] - a[1] : 0;
-        if ((!before(t.el, [vx, vy]) && !after(t.el, [-vx, -vy])) || seamless(t, i, vx, vy, before, after)) t.unseen.push(i);
+        if ((!before.seen(t.el, [vx, vy]) && !after.seen(t.el, [-vx, -vy])) || seamless(t, i, vx, vy, before, after)) t.unseen.push(i);
+        // a sudden change is also judged by its pixels: say where to look when more shows than its own box
+        const c = t.boxes[i];
+        if (t.el.firstElementChild && (!b || !c || Math.hypot(c[0] - b[0], c[1] - b[1]) >= 12 || Math.abs((t.opacity[i] ?? 0) - (t.opacity[i - 1] ?? 0)) > 0.3)) {
+          const all = [before.reach(t.el), after.reach(t.el)].flatMap((e) => (e ? [/** @type {[number, number, number, number]} */ ([e[0], e[1], e[2] - e[0], e[3] - e[1]])] : []));
+          if (all.length) (t.reach ??= {})[i] = all;
+        }
       }
     }
     for (const el of styled) {
@@ -212,7 +233,7 @@ export function installProbe() {
       const tracks = kept.map((t, id) => {
         let p = t.el.parentElement;
         while (p && !ids.has(p)) p = p.parentElement;
-        return { id, label: label(t.el), parent: p ? ids.get(p) ?? null : null, boxes: t.boxes, opacity: t.opacity, ...(t.swapped.length ? { swapped: t.swapped } : {}), ...(t.unseen.length ? { unseen: t.unseen } : {}), ...(Object.keys(t.scripted).length ? { scripted: t.scripted } : {}), ...(t.angle.length ? { angle: times.map((_, i) => t.angle[i] ?? null) } : {}) };
+        return { id, label: label(t.el), parent: p ? ids.get(p) ?? null : null, boxes: t.boxes, opacity: t.opacity, ...(t.swapped.length ? { swapped: t.swapped } : {}), ...(t.unseen.length ? { unseen: t.unseen } : {}), ...(t.reach ? { reach: t.reach } : {}), ...(Object.keys(t.scripted).length ? { scripted: t.scripted } : {}), ...(t.angle.length ? { angle: times.map((_, i) => t.angle[i] ?? null) } : {}) };
       });
       return {
         times, tracks, truncated,

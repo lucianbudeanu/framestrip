@@ -82,6 +82,7 @@ group("what only looks like a bug", () => {
     expect(dips((t) => (t < 70 ? ramp(t, 1, 0.55, 0, 70) : ramp(t, 0.55, 1, 70, 180)))).toBe(false);
     expect(dips((t) => (t < 50 ? 1 : ramp(t, 0, 1, 50, 300)))).toBe(true); // cut out
     expect(dips((t) => (t < 150 ? ramp(t, 1, 0, 0, 150) : 1))).toBe(true); // cut back in: an exit without forwards
+    expect(dips((t) => (t < 100 ? ramp(t, 1, 0, 0, 33) : ramp(t, 0, 1, 150, 183)))).toBe(true); // two frames down, two frames up: nobody reads that as a fade
   });
   it("dimmed and kept there is a state, dimmed for two frames is a flicker", () => {
     expect(dips((t) => (t > 20 && t < 220 ? 0.45 : 1))).toBe(false);

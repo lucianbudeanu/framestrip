@@ -7,14 +7,15 @@
 /** Geometry is not what people see: a layer can go while the one below shows the same picture, a page can be laid out again
  * behind a curtain. Marks (`still`) the sudden changes that left the picture as it was, where the element was and where it went.
  * Only an exact pair of frames, right before and right after, can prove that.
- * @param {Browser} browser @param {Shot[]} shots @param {ProbeData} data @param {[number, number]} viewport @returns {Promise<boolean>}  true when something was marked */
-export async function markStill(browser, shots, data, viewport) {
+ * @param {Browser} browser @param {Shot[]} shots @param {ProbeData} data @param {[number, number]} viewport
+ * @param {Set<string | null>} [first]  the elements to check before the others, because there is a limit @returns {Promise<boolean>}  true when something was marked */
+export async function markStill(browser, shots, data, viewport, first = new Set()) {
   const at = new Map(shots.map((s) => [data.times.findIndex((t) => Math.abs(t - s.t) < 1), s.jpeg]));
   /** @type {{ i: number, boxes: Box[], mark: () => void }[]} */
   const checks = [];
-  const boxes = (/** @type {Track} */ t, /** @type {number} */ i) => /** @type {Box[]} */ ([t.boxes[i - 1], t.boxes[i]].filter(Boolean));
+  const boxes = (/** @type {Track} */ t, /** @type {number} */ i) => /** @type {Box[]} */ ([t.boxes[i - 1], t.boxes[i], ...(t.reach?.[i] ?? [])].filter(Boolean));
   const ask = (/** @type {number} */ i, /** @type {Box[]} */ b, /** @type {() => void} */ mark) => { if (at.has(i - 1) && at.has(i) && checks.length < 400) checks.push({ i, boxes: b, mark }); };
-  for (const t of data.tracks) for (let i = 1; i < t.boxes.length; i++) {
+  for (const t of [...data.tracks].sort((a, b) => Number(first.has(b.label)) - Number(first.has(a.label)))) for (let i = 1; i < t.boxes.length; i++) {
     const a = t.boxes[i - 1], b = t.boxes[i], fade = Math.abs((b ? t.opacity[i] ?? 1 : 0) - (a ? t.opacity[i - 1] ?? 1 : 0));
     if (fade > 0.3 || (a && b && Math.hypot(b[0] + b[2] / 2 - a[0] - a[2] / 2, b[1] + b[3] / 2 - a[1] - a[3] / 2) >= 12)) ask(i, boxes(t, i), () => (t.still ??= []).push(i));
   }
@@ -39,7 +40,13 @@ export async function markStill(browser, shots, data, viewport) {
           return /** @type {ImageData} */ (c?.getImageData(0, 0, w, h)).data;
         }));
         return boxes.map((list) => {
-          let changed = 0; // a handful of pixels is JPEG noise
+          let changed = 0, tinted = 0; // a handful of pixels is JPEG noise
+          // a pale panel on white differs by a few levels only, but over a whole area
+          for (const [x, y, bw, bh] of list) for (let r = Math.max(0, Math.floor(y)); r + 8 <= Math.min(h, y + bh); r += 8) for (let q = Math.max(0, Math.floor(x)); q + 8 <= Math.min(w, x + bw); q += 8) {
+            const sum = [0, 0, 0];
+            for (let k = 0; k < 64; k++) { const p = ((r + (k >> 3)) * w + q + (k & 7)) * 4; for (let n = 0; n < 3; n++) sum[n] += a[p + n] - b[p + n]; }
+            if (sum.some((v) => Math.abs(v) > 64 * 2.5) && ++tinted > 6) return false;
+          }
           for (const [x, y, bw, bh] of list) for (let r = Math.max(0, Math.floor(y)); r < Math.min(h, y + bh); r++) for (let q = Math.max(0, Math.floor(x)); q < Math.min(w, x + bw); q++) {
             const p = (r * w + q) * 4;
             if (Math.abs(a[p] - b[p]) > 12 || Math.abs(a[p + 1] - b[p + 1]) > 12 || Math.abs(a[p + 2] - b[p + 2]) > 12) if (++changed > 8) return false;

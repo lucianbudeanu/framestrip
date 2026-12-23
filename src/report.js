@@ -1,8 +1,12 @@
 // Capture + analysis → strip.png, report.json and the text a terminal or an agent reads.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { capture } from "./capture.js";
+import { renderAnomaly } from "./anomaly.js";
+import { checkBaseline, saveBaseline } from "./baseline.js";
 import { launch } from "./browser.js";
+import { problems, toMarkdown } from "./comment.js";
+import { UserError } from "./errors.js";
 import { renderStrip } from "./strip.js";
 import { checkVideoName, writeVideo } from "./video.js";
 
@@ -21,17 +25,36 @@ import { checkVideoName, writeVideo } from "./video.js";
  * @property {number} layoutShift
  * @property {Omit<Motion, "track">[]} motions
  * @property {Finding[]} findings
+ * @property {import("./baseline.js").Change[]} [changes]   against the baseline, when there is one
  * @property {string[]} notes
+ */
+
+/** What to do with a finished capture.
+ * @typedef {object} DeliverOptions
+ * @property {string | null} [out]            write strip.png and report.json here
+ * @property {number} [frames]
+ * @property {boolean} [full]
+ * @property {string} [saveBaseline]          a folder: this motion is the approved one from now on
+ * @property {string} [compareBaseline]       a folder written by saveBaseline: report what moves differently
+ * @property {boolean} [pr]                   also draw the frames around each problem, and write comment.md and anomaly.png
+ */
+/**
+ * @typedef {object} Delivery
+ * @property {Report} report
+ * @property {Buffer} png
+ * @property {Buffer | null} anomaly           the frames around each problem; null when there is none, or nobody asked
+ * @property {string} text
+ * @property {{ strip: string, report: string, anomaly?: string, comment?: string } | null} files
  */
 
 /**
  * The whole thing: capture, analyse, draw. Writes strip.png and report.json when `out` is given.
  * @param {string} target  a URL or an .html file
- * @param {CaptureOptions & { out?: string | null, frames?: number, full?: boolean, checkReduced?: boolean, video?: string, slow?: number }} [o]  video: also write the frames as a clip; slow: 4 = four times slower
- * @returns {Promise<{ report: Report, png: Buffer, text: string, files: { strip: string, report: string } | null, video: string | null }>}
+ * @param {CaptureOptions & DeliverOptions & { checkReduced?: boolean, video?: string, slow?: number }} [o]  video: also write the frames as a clip; slow: 4 = four times slower
+ * @returns {Promise<Delivery & { video: string | null }>}
  */
 export async function framestrip(target, o = {}) {
-  const { out = null, frames, full, checkReduced, video, slow, ...opts } = o;
+  const { out, frames, full, saveBaseline, compareBaseline, pr, checkReduced, video, slow, ...opts } = o;
   if (video) checkVideoName(video);
   const browser = opts.browser ?? (await launch()).browser;
   try {
@@ -39,23 +62,39 @@ export async function framestrip(target, o = {}) {
     if (checkReduced && !opts.reducedMotion) {
       const r = await capture(target, { ...opts, browser, reducedMotion: true, shots: false });
       const still = r.analysis.motions.filter(moves);
-      if (still.length) c.analysis.findings.push({ rule: "reduced-motion", level: "warn", element: still[0].element, message: `still moves with prefers-reduced-motion: reduce${still.length > 1 ? ` (and ${still.length - 1} more)` : ""}`, fix: "drop the movement inside @media (prefers-reduced-motion: reduce); a fade is fine" });
+      if (still.length) c.analysis.findings.push({ rule: "reduced-motion", level: "warn", element: still[0].element, at: [Math.round(still[0].start), Math.round(still[0].end)], message: `still moves with prefers-reduced-motion: reduce${still.length > 1 ? ` (and ${still.length - 1} more)` : ""}`, fix: "drop the movement inside @media (prefers-reduced-motion: reduce); a fade is fine" });
     }
-    const png = await renderStrip(c, browser, { frames, full });
-    const report = toReport(c);
-    let files = null;
-    if (out) {
-      const dir = resolve(out);
-      mkdirSync(dir, { recursive: true });
-      files = { strip: join(dir, "strip.png"), report: join(dir, "report.json") };
-      writeFileSync(files.strip, png);
-      writeFileSync(files.report, JSON.stringify(report, null, 2) + "\n");
-    }
+    const done = await deliver(c, browser, { out, frames, full, saveBaseline, compareBaseline, pr }, browser.version());
     const clip = video ? await writeVideo(c.shots.filter((s) => opts.duration || s.t <= c.analysis.end + 1000 / 60).map((s) => s.jpeg), video, { slow }) : null;
-    return { report, png, text: summary(report), files, video: clip };
+    return { ...done, video: clip };
   } finally {
     if (!opts.browser) await browser.close();
   }
+}
+
+/** Draws, compares and writes. @param {Capture} c @param {import("./capture.js").Opener} opener @param {DeliverOptions} o @param {string} [version]  of the browser @returns {Promise<Delivery>} */
+export async function deliver(c, opener, o, version = "") {
+  if (o.saveBaseline && o.compareBaseline && resolve(o.saveBaseline) === resolve(o.compareBaseline)) throw new UserError("compare with a baseline or replace it, not both at once");
+  const checked = o.compareBaseline ? await checkBaseline(o.compareBaseline, c, opener) : null;
+  const png = await renderStrip(c, opener, { frames: o.frames, full: o.full });
+  const report = toReport(c);
+  if (checked) { report.changes = checked.changes; report.notes = [...report.notes, ...checked.notes]; }
+  const bad = problems(report);
+  const anomaly = (o.pr || checked) && bad.length && c.shots.length ? await renderAnomaly(c, opener, bad, checked) : null;
+  if (o.saveBaseline) await saveBaseline(c, o.saveBaseline, opener, version);
+  /** @type {Delivery["files"]} */
+  let files = null;
+  if (o.out) {
+    const dir = resolve(o.out);
+    mkdirSync(dir, { recursive: true });
+    files = { strip: join(dir, "strip.png"), report: join(dir, "report.json") };
+    writeFileSync(files.strip, png);
+    writeFileSync(files.report, JSON.stringify(report, null, 2) + "\n");
+    for (const f of ["anomaly.png", "comment.md"]) rmSync(join(dir, f), { force: true }); // from the run before
+    if (anomaly) writeFileSync(files.anomaly = join(dir, "anomaly.png"), anomaly);
+    if (o.pr || checked) writeFileSync(files.comment = join(dir, "comment.md"), toMarkdown(report, { image: anomaly ? "anomaly.png" : undefined }));
+  }
+  return { report, png, anomaly, text: summary(report), files };
 }
 
 /** Animated movement (not a fade, a colour, or an instant change). @param {Motion} m */
@@ -130,6 +169,29 @@ export function summary(r) {
   if (pushed.length) lines.push(`  ${pushedLine(pushed)}`);
   if (r.findings.length) lines.push("");
   for (const f of r.findings) lines.push(`  ${f.level.padEnd(5)}  ${f.rule}${f.element ? `  ${f.element}` : ""}\n         ${f.message}\n         fix: ${f.fix}`);
+  if (r.changes) {
+    const real = r.changes.filter((c) => c.level !== "info");
+    lines.push("", real.length ? `  ${real.length} change${real.length > 1 ? "s" : ""} from the baseline` : "  moves like the baseline");
+    for (const c of r.changes) lines.push(`  ${c.kind.padEnd(7)}  ${c.kind === "new" ? `${c.rule}  ` : ""}${c.element ?? "the picture"}  ${c.at[0]}-${c.at[1]} ms\n           ${c.message}`);
+  }
   if (r.notes.length) lines.push("", ...r.notes.map((n) => `  note: ${n}`));
+  return lines.join("\n");
+}
+
+/** The same facts for an agent's loop, as few characters as they take: one line for the capture, and per finding where, when,
+ * which property to suspect and what to check. @param {Report} r */
+export function compact(r) {
+  const n = (/** @type {string} */ l) => r.findings.filter((f) => f.level === l).length, still = !r.motions.length;
+  const lines = [`${r.action}: ${still ? "nothing moved" : `${r.motions.length} moved, ${Math.round(r.start ?? 0)}-${Math.round(r.end)}ms`}; ${n("error")} error, ${n("warn")} warn`];
+  for (const f of r.findings.slice(0, 8)) {
+    const at = f.at ?? [0, Math.round(r.end)];
+    lines.push(`${f.level[0].toUpperCase()} ${f.rule} ${f.selector ?? f.element ?? "page"} @${at[0]}-${at[1]}ms${f.property ? ` [${f.property}]` : ""}: ${f.message}. Check: ${f.fix}`);
+  }
+  if (r.findings.length > 8) lines.push(`and ${r.findings.length - 8} more; fix these first`);
+  // what else moved, briefly: enough to see that the right thing was captured
+  const told = new Set(r.findings.map((f) => f.element));
+  const shown = groupMotions(r.motions.filter((m) => m.driver !== "layout" && !told.has(m.element))).slice(0, r.findings.length ? 3 : 6);
+  if (shown.length) lines.push(`Moves: ${shown.map((m) => `${m.element} ${m.loops ? "loops" : `${m.start}-${m.end}ms`} ${describeMotion({ ...m, easing: null })}`).join("; ")}`);
+  for (const note of r.notes.slice(0, 3)) lines.push(`Note: ${note}`);
   return lines.join("\n");
 }

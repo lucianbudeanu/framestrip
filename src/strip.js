@@ -51,7 +51,7 @@ const esc = (/** @type {string} */ s) => s.replace(/&/g, "&amp;").replace(/</g, 
 
 /**
  * @param {Capture} c
- * @param {import("playwright-core").Browser} browser
+ * @param {import("./capture.js").Opener} browser
  * @param {{ frames?: number, full?: boolean }} [o]
  * @returns {Promise<Buffer>} PNG
  */

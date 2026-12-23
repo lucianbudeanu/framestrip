@@ -6,6 +6,7 @@
  * @typedef {object} Track
  * @property {number} id
  * @property {string} label
+ * @property {string} [selector]        a CSS selector that matches only this element, when it is still in the page
  * @property {number | null} parent     the nearest ancestor that also changed
  * @property {([number, number, number, number] | null)[]} boxes   x, y, w, h in viewport px
  * @property {(number | null)[]} opacity
@@ -38,6 +39,27 @@ export function installProbe() {
     const same = el.parentElement ? [...el.parentElement.children].filter((c) => c.tagName === el.tagName && c.className === el.className) : [];
     const nth = same.length > 1 ? `:nth(${same.indexOf(el) + 1})` : "";
     return `${tag}${cls}${nth}${text && text.length <= 24 ? ` "${text}"` : ""}`;
+  };
+
+  /** A CSS selector that matches this element and nothing else, as short as it gets. @param {Element} el @returns {string | undefined} */
+  const selectorOf = (el) => {
+    if (!el.isConnected) return undefined;
+    const only = (/** @type {string} */ s) => { const all = document.querySelectorAll(s); return all.length === 1 && all[0] === el; };
+    const near = (/** @type {Element} */ e) => {
+      const tag = CSS.escape(e.localName), test = e.getAttribute("data-testid");
+      return /** @type {string[]} */ ([e.id && `#${CSS.escape(e.id)}`, test && `[data-testid=${JSON.stringify(test)}]`, [...e.classList].slice(0, 3).reduce((s, c) => `${s}.${CSS.escape(c)}`, tag)].filter(Boolean));
+    };
+    for (const s of near(el)) if (only(s)) return s;
+    let path = "";
+    for (let e = /** @type {Element | null} */ (el); e && e !== document.documentElement; e = e.parentElement) {
+      const at = e;
+      const same = [...(at.parentElement?.children ?? [])].filter((c) => c.localName === at.localName);
+      const own = CSS.escape(at.localName) + (same.length > 1 ? `:nth-of-type(${same.indexOf(at) + 1})` : "");
+      if (path) for (const s of near(at)) if (only(`${s} > ${path}`)) return `${s} > ${path}`;
+      path = path ? `${own} > ${path}` : own;
+      if (only(path)) return path;
+    }
+    return undefined;
   };
 
   /** @typedef {{ el: Element, boxes: Track["boxes"], opacity: (number | null)[], angle: (number | null)[], swapped: number[], unseen: number[], rides: number[], reach?: Track["reach"], scripted: Record<string, number>, inline: Record<string, string>, changed: boolean }} Raw */
@@ -257,7 +279,8 @@ export function installProbe() {
       const tracks = kept.map((t, id) => {
         let p = t.el.parentElement;
         while (p && !ids.has(p)) p = p.parentElement;
-        return { id, label: label(t.el), parent: p ? ids.get(p) ?? null : null, boxes: t.boxes, opacity: t.opacity, ...(t.swapped.length ? { swapped: t.swapped } : {}), ...(t.unseen.length ? { unseen: t.unseen } : {}), ...(t.reach ? { reach: t.reach } : {}), ...(t.rides.length ? { rides: t.rides } : {}), ...(Object.keys(t.scripted).length ? { scripted: t.scripted } : {}), ...(t.angle.length ? { angle: times.map((_, i) => t.angle[i] ?? null) } : {}) };
+        const selector = id < 300 ? selectorOf(t.el) : undefined; // a page where more moves is read by label
+        return { id, label: label(t.el), ...(selector ? { selector } : {}), parent: p ? ids.get(p) ?? null : null, boxes: t.boxes, opacity: t.opacity, ...(t.swapped.length ? { swapped: t.swapped } : {}), ...(t.unseen.length ? { unseen: t.unseen } : {}), ...(t.reach ? { reach: t.reach } : {}), ...(t.rides.length ? { rides: t.rides } : {}), ...(Object.keys(t.scripted).length ? { scripted: t.scripted } : {}), ...(t.angle.length ? { angle: times.map((_, i) => t.angle[i] ?? null) } : {}) };
       });
       return {
         times, tracks, truncated,

@@ -29,7 +29,17 @@
  * @property {Channel[]} channels
  * @property {number} track       index into the probe's tracks
  */
-/** @typedef {{ rule: string, level: "error" | "warn" | "info", element: string | null, message: string, fix: string }} Finding */
+/**
+ * @typedef {object} Finding
+ * @property {string} rule
+ * @property {"error" | "warn" | "info"} level
+ * @property {string | null} element
+ * @property {string} message
+ * @property {string} fix
+ * @property {[number, number]} [at]      the ms in which to look for it
+ * @property {string} [property]          the CSS property to suspect
+ * @property {string} [selector]          matches exactly that element, when it is still in the page
+ */
 /** @typedef {{ motions: Motion[], findings: Finding[], start: number | null, end: number, layoutShift: number }} Analysis */
 
 const LAYOUT = /^(width|height|(min|max)(Width|Height)|top|left|right|bottom|inset.*|margin.*|padding.*|blockSize|inlineSize|gridTemplate.*|flexBasis|flexGrow|fontSize|lineHeight|border.*Width|gap|rowGap|columnGap)$/;
@@ -103,6 +113,8 @@ export function analyze(data, o = {}) {
   for (const a of animations) if (a.track !== null && !a.pseudo) byTrack.set(a.track, [...(byTrack.get(a.track) ?? []), a]);
   /** Properties a script rewrote again and again, the way a tween does. @param {Track} t */
   const tweened = (t) => Object.entries(t.scripted ?? {}).filter(([, n]) => n >= 4).map(([p]) => p);
+  /** @param {number} id @param {number} from @param {number} to @returns {Pick<Finding, "at" | "selector">} */
+  const where = (id, from, to) => ({ at: [Math.round(from), Math.round(to)], ...(tracks[id]?.selector ? { selector: tracks[id].selector } : {}) });
   /** @type {Finding[]} */
   const findings = [];
   /** @type {Motion[]} */
@@ -169,11 +181,13 @@ export function analyze(data, o = {}) {
     const dip = findDip(seen, step, hidden(t)), flicker = dip > 0;
     if (flicker) {
       const delayed = own.find((a) => a.delay > 0 && Math.abs(times[dip] - (a.start + a.delay)) <= 2 * step);
-      findings.push({ rule: "flicker", level: "error", element: t.label, message: `visible, then drops to ${Math.round(seen[dip] * 100)}% at ${ms(times[dip])}, then comes back`,
+      let back = dip; // the first sample in which it is as good as before
+      while (back < seen.length - 1 && seen[back] < 0.7 * seen[dip - 1]) back++;
+      findings.push({ ...where(t.id, times[dip - 1], times[back]), property: t.boxes[dip] ? "opacity" : "display", rule: "flicker", level: "error", element: t.label, message: `visible, then drops to ${Math.round(seen[dip] * 100)}% at ${ms(times[dip])}, then comes back`,
         fix: delayed ? `the ${ms(delayed.delay)} delay shows the end state first; add animation-fill-mode: backwards (or both)` : "check for two animations or state changes fighting over opacity / display" });
     }
     const jump = carried ? null : findJump(t, times, own, step);
-    if (jump && !flicker) findings.push(jump);
+    if (jump && !flicker) findings.push({ ...where(t.id, ...jump.at), ...jump, property: own.flatMap((a) => a.properties).find((p) => MOVER.test(p)) ?? byScript.find((p) => MOVER.test(p)) ?? "position" });
   }
 
   // ::before, ::after and ::view-transition-* have no box to read: report their timing
@@ -205,27 +219,29 @@ export function analyze(data, o = {}) {
     if (!changed) continue;
     const pushed = motions.filter((q) => q.driver === "layout").length;
     if (m.driver === "script" && !pushed) continue; // measured, not declared: only worth a warning when it really moves others
-    findings.push({ rule: "layout-property", level: "warn", element: m.element, message: `animates ${props.join(", ")}, so the browser redoes layout on every frame${pushed ? ` and ${pushed} other element${pushed > 1 ? "s get" : " gets"} pushed` : ""}`,
+    findings.push({ ...where(m.track, m.start, m.end), property: props.join(", "), rule: "layout-property", level: "warn", element: m.element, message: `animates ${props.join(", ")}, so the browser redoes layout on every frame${pushed ? ` and ${pushed} other element${pushed > 1 ? "s get" : " gets"} pushed` : ""}`,
       fix: props.some((p) => /height|block-?size|grid/i.test(p)) ? `animate transform or clip-path${pushed ? "; if the content below has to slide along, this is the cost, so keep it short" : ""}` : "animate transform instead" });
   }
   const surprise = unexpectedShift(data, /^(click|press|fill)$/.test(o.action ?? ""));
-  if (surprise.score > 0.1) findings.push({ rule: "layout-shift", level: "warn", element: surprise.sources[0] ?? null, message: `layout shift score ${surprise.score.toFixed(2)} (over 0.1 counts as poor)${surprise.sources.length ? `: ${surprise.sources.join(", ")}` : ""}`, fix: "reserve the space up front, or take the new element out of the flow" });
+  if (surprise.score > 0.1) findings.push({ ...where(surprise.worst?.tracks[0] ?? -1, times[(surprise.worst?.sample ?? 1) - 1], times[surprise.worst?.sample ?? times.length - 1]), rule: "layout-shift", level: "warn", element: surprise.sources[0] ?? null, message: `layout shift score ${surprise.score.toFixed(2)} (over 0.1 counts as poor)${surprise.sources.length ? `: ${surprise.sources.join(", ")}` : ""}`, fix: "reserve the space up front, or take the new element out of the flow" });
   const answer = start !== null && o.painted && (o.painted.settles || o.painted.t > start) ? o.painted.t : start;
   if (o.interaction && answer !== null && answer > 100) {
     // a tooltip waits for the pointer to rest, a search box for the typing to stop: that delay can be right, a late answer to a click is not
     const waits = o.action === "hover" || o.action === "fill";
-    findings.push({ rule: "late-response", level: waits ? "info" : "warn", element: active[0]?.element ?? null, message: `nothing changes for ${ms(answer)} after the action`,
+    findings.push({ ...where(active[0]?.track ?? -1, 0, answer), rule: "late-response", level: waits ? "info" : "warn", element: active[0]?.element ?? null, message: `nothing changes for ${ms(answer)} after the action`,
       fix: waits ? "fine for a tooltip or a search box that waits on purpose; anything else should answer within 100 ms" : "start some feedback within 100 ms, even if the main motion waits" });
   }
   if (o.interaction && end - (start ?? 0) > 1000) {
     const slow = [...finite].sort((a, b) => b.end - a.end)[0];
-    findings.push({ rule: "slow", level: "info", element: slow.element, message: `the motion takes ${ms(end - (start ?? 0))} to finish`, fix: "most interface motion reads well at 150 to 400 ms" });
+    findings.push({ ...where(slow.track, slow.start, slow.end), rule: "slow", level: "info", element: slow.element, message: `the motion takes ${ms(end - (start ?? 0))} to finish`, fix: "most interface motion reads well at 150 to 400 ms" });
   }
   const rank = { error: 0, warn: 1, info: 2 };
   findings.sort((a, b) => rank[a.level] - rank[b.level]);
   motions.sort((a, b) => Number(a.driver === "layout") - Number(b.driver === "layout") || Number(a.loops) - Number(b.loops) || a.start - b.start || a.track - b.track);
   return { motions, findings, start, end, layoutShift: round(data.shift.score, 3) };
 }
+
+const MOVER = /^(transform|translate|rotate|scale|offset.*|top|left|right|bottom|inset.*|margin.*)$/;
 
 /** Samples in which it changed and nobody could tell. @param {Track} t */
 const hidden = (t) => [...(t.unseen ?? []), ...(t.still ?? [])];
@@ -265,11 +281,11 @@ export function findDip(seen, step, unseen = []) {
 /** The browser's layout shifts, minus the ones the user asked for. Like Chrome, a shift within 500 ms of a click or a key is
  * expected, but on the page's own clock. One case stays: content that changed out of sight, above what moved, because then
  * nothing on screen explains the move (lost scroll anchoring).
- * @param {ProbeData} data @param {boolean} input */
+ * @param {ProbeData} data @param {boolean} input @returns {{ score: number, sources: string[], worst?: import("./probe.js").Shift }} */
 export function unexpectedShift({ shift, tracks, times }, input) {
   if (!shift.entries) return shift;
   const left = shift.entries.filter((s) => !s.still && (!input || times[s.sample] > 500 || hiddenCause(tracks, s)));
-  return { score: left.reduce((sum, s) => sum + s.value, 0), sources: [...new Set(left.flatMap((s) => s.sources))].slice(0, 6) };
+  return { score: left.reduce((sum, s) => sum + s.value, 0), sources: [...new Set(left.flatMap((s) => s.sources))].slice(0, 6), worst: left.reduce((a, b) => (b.value > a.value ? b : a), left[0]) };
 }
 /** @param {Track[]} tracks @param {import("./probe.js").Shift} s */
 function hiddenCause(tracks, s) {
@@ -283,7 +299,7 @@ function hiddenCause(tracks, s) {
 }
 
 /** One frame that covers most of the distance, in an element that otherwise moves smoothly.
- * @param {Track} t @param {number[]} times @param {Anim[]} own @param {number} step @returns {Finding | null} */
+ * @param {Track} t @param {number[]} times @param {Anim[]} own @param {number} step @returns {Finding & { at: [number, number] } | null} */
 function findJump(t, times, own, step) {
   const pos = t.boxes.map((b) => (b ? [b[0] + b[2] / 2, b[1] + b[3] / 2] : null)), out = [...hidden(t), ...(t.rides ?? [])];
   const d = pos.map((p, i) => { const q = pos[i - 1]; return p && q && !out.includes(i) ? Math.hypot(p[0] - q[0], p[1] - q[1]) : 0; });
@@ -294,7 +310,7 @@ function findJump(t, times, own, step) {
   if (t.swapped?.includes(i)) return null; // a rolling digit: new content takes over where the old one ended
   const ended = own.find((a) => a.end !== null && Math.abs(times[i] - a.end) <= 1.5 * step);
   const began = own.find((a) => a.delay > 0 && Math.abs(times[i] - (a.start + a.delay)) <= 1.5 * step);
-  return { rule: "jump", level: "error", element: t.label, message: `moves ${px(worst)} in a single frame at ${ms(times[i])}`,
+  return { at: [Math.round(times[i - 1]), Math.round(times[i])], rule: "jump", level: "error", element: t.label, message: `moves ${px(worst)} in a single frame at ${ms(times[i])}`,
     fix: ended ? `"${ended.name}" ends there and its last keyframe is dropped; add animation-fill-mode: forwards, or make the resting style match` : began ? "it shows its resting place during the delay; add animation-fill-mode: backwards" : "a class or inline style changes mid-animation; animate from the current position" };
 }
 

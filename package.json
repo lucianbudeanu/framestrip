@@ -12,6 +12,7 @@
   "bin": { "framestrip": "./bin/framestrip.js" },
   "exports": {
     ".": { "types": "./types/index.d.ts", "default": "./src/index.js" },
+    "./playwright": { "types": "./types/playwright.d.ts", "default": "./src/playwright.js" },
     "./package.json": "./package.json"
   },
   "types": "./types/index.d.ts",

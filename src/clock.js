@@ -44,6 +44,7 @@ export function installClock(opts) {
   let now = 0; // virtual performance.now(), once frozen
   let epoch = 0; // Date.now() at virtual now = 0
   let origin = 0; // virtual now at freeze
+  let skew = 0; // virtual minus real time, once a page goes on after a capture
   let nextId = 1;
   let markId = 0; // timers from here on were set after the action
   /** @typedef {{ id: number, at: number, fn: any, args: any[], every?: number, handle?: number }} Timer */
@@ -51,7 +52,7 @@ export function installClock(opts) {
   const timers = new Map();
   /** @type {Map<number, { fn: (t: number) => void, handle?: number }>} */
   const frames = new Map();
-  const time = () => (frozen ? now : native.now());
+  const time = () => (frozen ? now : native.now() + skew);
 
   /** @param {any} fn @param {any[]} args */
   const call = (fn, args) => {
@@ -67,9 +68,9 @@ export function installClock(opts) {
   const arm = (t) => {
     t.handle = native.setTimeout(() => {
       if (!timers.has(t.id)) return;
-      if (t.every !== undefined) { t.at = native.now() + t.every; arm(t); } else timers.delete(t.id);
+      if (t.every !== undefined) { t.at = time() + t.every; arm(t); } else timers.delete(t.id);
       call(t.fn, t.args);
-    }, Math.max(0, t.at - native.now()));
+    }, Math.max(0, t.at - time()));
   };
   /** @param {any} fn @param {any} delay @param {any[]} args @param {boolean} repeat */
   const schedule = (fn, delay, args, repeat) => {
@@ -87,12 +88,14 @@ export function installClock(opts) {
     if (t?.handle !== undefined) native.clearTimeout(t.handle);
     timers.delete(Number(id));
   };
+  /** @param {number} id @param {{ fn: (t: number) => void, handle?: number }} f */
+  const paint = (id, f) => { f.handle = native.raf((t) => { if (frames.delete(id)) call(f.fn, [t + skew]); }); };
   w.requestAnimationFrame = (/** @type {(t: number) => void} */ fn) => {
     const id = nextId++;
     /** @type {{ fn: (t: number) => void, handle?: number }} */
     const f = { fn };
     frames.set(id, f);
-    if (!frozen) f.handle = native.raf((t) => { if (frames.delete(id)) call(fn, [t]); });
+    if (!frozen) paint(id, f);
     return id;
   };
   w.cancelAnimationFrame = (/** @type {number} */ id) => {
@@ -101,7 +104,7 @@ export function installClock(opts) {
     frames.delete(id);
   };
   performance.now = time;
-  const dateNow = () => (frozen ? Math.round(epoch + now) : native.Date.now());
+  const dateNow = () => (frozen ? Math.round(epoch + now) : Math.round(native.Date.now() + skew));
   w.Date = new Proxy(native.Date, {
     construct: (D, args, target) => Reflect.construct(D, args.length ? args : [dateNow()], target === w.Date ? D : target),
     apply: () => new native.Date(dateNow()).toString(),
@@ -170,17 +173,31 @@ export function installClock(opts) {
     records,
     freeze() {
       if (frozen) return;
-      now = native.now();
+      now = time();
       origin = now;
-      epoch = native.Date.now() - now;
+      epoch = dateNow() - now;
       for (const t of timers.values()) if (t.handle !== undefined) { native.clearTimeout(t.handle); t.handle = undefined; }
       for (const f of frames.values()) if (f.handle !== undefined) { native.caf(f.handle); f.handle = undefined; }
       frozen = true;
       if (document.documentElement) adopt(false);
       // Frameworks also start animations between steps, from promises and message channels. Without
       // this watch they would run in real time until the next step, and a short one would be over by then.
-      const watch = () => { adopt(true); native.raf(watch); };
+      const watch = () => { if (frozen) { adopt(true); native.raf(watch); } };
       native.raf(watch);
+    },
+    /** Back to real time, from where the virtual clock stands: for a page that goes on after the capture. */
+    thaw() {
+      if (!frozen) return;
+      skew = now - native.now();
+      frozen = false;
+      for (const t of timers.values()) arm(t);
+      for (const [id, f] of frames) paint(id, f);
+      for (const an of document.getAnimations()) {
+        const h = held.get(an);
+        if (!h) continue;
+        held.delete(an);
+        if (!h.done) native.play.call(an); // from its current position
+      }
     },
     adopt: () => adopt(true),
     /** @param {number} ms */

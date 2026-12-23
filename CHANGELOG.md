@@ -4,6 +4,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- framestrip is on npm, so `npx framestrip` works without git.
+
 ## [1.2.1] - 2026-12-23
 
 ### Fixed

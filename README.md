@@ -18,15 +18,15 @@ framestrip clicks the thing, stops the page's clock, moves time forward 1/60 s a
 ## Quickstart
 
 ```sh
-npx github:lucianbudeanu/framestrip demo --open
+npx framestrip demo --open
 ```
 
-That runs the page above, which has three broken animations in it. You need Node 20.11+, git, and Chrome or Edge. There is no account, API key or config.
+That runs the page above, which has three broken animations in it. You need Node 20.11+ and Chrome or Edge. There is no account, API key or config.
 
 Then try your own page:
 
 ```sh
-npx github:lucianbudeanu/framestrip localhost:3000 --click "#menu"
+npx framestrip localhost:3000 --click "#menu"
 ```
 
 ```
@@ -54,7 +54,7 @@ The strip is saved as `.framestrip/strip.png`, next to a `report.json` with the 
 **Claude Code**
 
 ```sh
-claude mcp add framestrip -- npx -y github:lucianbudeanu/framestrip mcp
+claude mcp add framestrip -- npx -y framestrip mcp
 ```
 
 **Cursor, Windsurf, Claude Desktop** and other MCP clients:
@@ -64,13 +64,13 @@ claude mcp add framestrip -- npx -y github:lucianbudeanu/framestrip mcp
   "mcpServers": {
     "framestrip": {
       "command": "npx",
-      "args": ["-y", "github:lucianbudeanu/framestrip", "mcp"]
+      "args": ["-y", "framestrip", "mcp"]
     }
   }
 }
 ```
 
-If your client installs `.mcpb` bundles, there is one on the [latest release](https://github.com/lucianbudeanu/framestrip/releases/latest), and no git is needed for it.
+If your client installs `.mcpb` bundles, there is one on the [latest release](https://github.com/lucianbudeanu/framestrip/releases/latest).
 
 On Windows, use `"command": "cmd"` and put `"/c", "npx"` in front of the arguments.
 
@@ -94,7 +94,7 @@ It also reports what is not a bug: the start, end, easing, distance and overshoo
 ## Save it as a video
 
 ```sh
-npx github:lucianbudeanu/framestrip localhost:3000 --click "#menu" --video menu.mp4
+npx framestrip localhost:3000 --click "#menu" --video menu.mp4
 ```
 
 <p align="center"><img src="docs/demo.gif" width="560" alt="The demo page three times slower: the panel opens, the toast blinks, and the card slides up and then snaps back down"></p>
@@ -164,7 +164,7 @@ framestrip localhost:3000 --click "#menu" --fail-on error
 framestrip localhost:3000/app --click "text=New" --storage-state auth.json
 ```
 
-`framestrip --help` lists everything. (`npm install -g github:lucianbudeanu/framestrip` gives you the short command.)
+`framestrip --help` lists everything. (`npm install -g framestrip` gives you the short command.)
 
 As a library:
 

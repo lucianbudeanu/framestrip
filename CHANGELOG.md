@@ -4,9 +4,37 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Baselines: `--save-baseline <dir>` keeps an approved motion as plain files, and `--compare-baseline <dir>` exits with 1 when it moves differently: another time, distance or path, an element that stopped or started, a new finding, or another picture when the numbers agree.
+- `anomaly.png`, the frames around each problem with the approved ones underneath, and `comment.md`, the same for a pull request. `--pr` writes them without a baseline.
+- The GitHub Action takes `baseline`, and keeps one comment on the pull request up to date.
+- `framestrip/playwright`: `installFramestrip(page)` and `captureMotion(page, action)` for a page that a Playwright test already has open. The page's clock goes on afterwards.
+- Findings carry `at` (the time window), `selector` and `property`.
+- MCP: `image: false` for a cheap second look, and `detail: "full"`.
+- A `<video>` moves with the page's clock, so every screenshot shows the frame of that moment. It played on in real time before.
+
 ### Changed
 
+- The blinking text caret is left out of the frames. It runs in real time, so two captures of the same page could differ.
+- MCP: the text is one line per finding, with the selector, the window and the property. It had every motion with its easing, which `detail: "full"` still gives.
+
 - framestrip is on npm, so `npx framestrip` works without git.
+- Every frame of the first second gets a screenshot (it was every second one after 400 ms), so a long capture takes a little longer.
+- `late-response` is a note, not a warning, on `hover` and `fill`: a tooltip or a search box can wait on purpose.
+
+### Fixed
+
+- `flicker` was reported for deliberate fades: press feedback, a tab that fades out and in, a button dimmed while it saves. It now needs a cut: most of the opacity lost or regained in one frame or two, or all of it gone and back within four frames.
+- `jump` was reported for moves nobody could see, such as a carousel slide that wraps around outside its frame, an endless strip that starts over on a copy of itself, or an item that is still transparent.
+- `flicker`, `jump` and `layout-shift` were judged on geometry alone. When the frames right before and after are the same picture where the element was and where it went, the change is no longer reported: a layer that hands over to the same image below, a page laid out again behind a cover. This works for the first second, where every frame has a screenshot.
+- `layout-shift` counted what a click opens or closes. Shifts within 500 ms of a click or a key are now expected, as in Chrome, measured on the page's clock. Content that changes above the view and moves what you read is still reported.
+- `late-response` ignored a click that was answered by a colour or a pressed state, and counted an animation nobody can see as an answer.
+- `nothing-moved` gave up after 250 ms, although a timer set by the click was still due. It now waits up to a second for the first change, and says how long it waited.
+- A script that tweens `height`, `margin` or `top` and pushes the page is reported as `layout-property`, like the CSS version.
+
+- `jump` could be reported for the browser's own smooth scrolling on a busy computer, because that runs in real time. Such a move is now called what it is.
+- A timer that was due exactly on a frame fired in that frame or in the next one, depending on the last decimals of the clock. It is always that frame now.
 
 ## [1.2.1] - 2026-12-23
 

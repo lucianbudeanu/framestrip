@@ -6,7 +6,7 @@ import { parseAction, showAction } from "../src/actions.js";
 import { toUrl } from "../src/browser.js";
 import { main } from "../src/cli.js";
 import { allowed } from "../src/mcp.js";
-import { describeMotion, groupMotions } from "../src/report.js";
+import { compact, describeMotion, groupMotions, summary } from "../src/report.js";
 import { cropBox, pickFrames } from "../src/strip.js";
 
 describe("parseAction", () => {
@@ -66,4 +66,19 @@ describe("text", () => {
 
 describe("cli", () => {
   it.each([[["x.html"], 2], [["demo", "--click", "a", "--hover", "b"], 2], [["demo", "--nope"], 2], [["demo", "--frames", "99"], 2], [["--version"], 0], [["--help"], 0], [[], 2]])("%j exits %i", async (args, code) => expect(await main(args)).toBe(code));
+});
+
+describe("the text an agent gets", () => {
+  const flicker = (i) => ({ rule: "flicker", level: "error", element: `li.row:nth(${i}) "Item number ${i}"`, selector: `#list > li:nth-of-type(${i})`, property: "opacity", at: [117, 250], message: "visible, then drops to 9% at 133 ms, then comes back", fix: "the 120 ms delay shows the end state first; add animation-fill-mode: backwards (or both)" });
+  const row = (i) => ({ element: `li.row:nth(${i}) "Item number ${i}"`, driver: "css-animation", easing: "ease-out", properties: ["opacity"], start: 40 * i, end: 40 * i + 250, loops: false, appears: null, channels: [{ name: "opacity", from: 0, to: 1, overshoot: 0, via: null }] });
+  const report = (n) => ({ url: "http://localhost:3000/", action: "click #open", viewport: [1280, 800], start: 0, end: 2000, cut: false, layoutShift: 0, motions: Array.from({ length: 50 }, (_, i) => row(i + 1)), findings: Array.from({ length: n }, (_, i) => flicker(i + 1)), notes: [] });
+  it("names the selector, the window, the property and the check on one line", () => {
+    expect(compact(report(1)).split("\n")[1]).toBe("E flicker #list > li:nth-of-type(1) @117-250ms [opacity]: visible, then drops to 9% at 133 ms, then comes back. Check: the 120 ms delay shows the end state first; add animation-fill-mode: backwards (or both)");
+  });
+  it("stays small on a page where fifty things move and all of them are wrong", () => {
+    const text = compact(report(50));
+    expect(text.length).toBeLessThan(2400);
+    expect(text).toContain("and 42 more");
+    expect(text.length).toBeLessThan(summary(report(50)).length / 4);
+  });
 });

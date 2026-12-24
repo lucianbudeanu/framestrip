@@ -1,5 +1,5 @@
 name: framestrip
-description: Play an animation frame by frame on a runner, keep the filmstrip, and fail the job when something flickers or jumps.
+description: Play an animation frame by frame on a runner, compare it with the approved version, and show the pull request the frames where it breaks.
 author: Lucian Budeanu
 branding: { icon: film, color: blue }
 
@@ -13,6 +13,15 @@ inputs:
   name:
     description: Name of the uploaded artifact. Give each step its own when you capture more than one thing.
     default: framestrip
+  baseline:
+    description: A folder in the repository with the approved motion, written by --save-baseline. The job fails when the animation moves differently.
+    default: ""
+  comment:
+    description: 'true or false. Comment on the pull request when something is wrong; without a value it does when there is a baseline. The job needs "permissions: pull-requests: write".'
+    default: ""
+  token:
+    description: The token to comment with
+    default: ${{ github.token }}
 
 outputs:
   artifact-url:
@@ -32,19 +41,10 @@ runs:
       env:
         FS_URL: ${{ inputs.url }}
         FS_ARGS: ${{ inputs.args }}
+        FS_BASELINE: ${{ inputs.baseline }}
+        FS_NAME: ${{ inputs.name }}
         FS_OUT: ${{ runner.temp }}/framestrip/${{ inputs.name }}
-      run: |
-        # xargs splits on spaces and respects quotes, and nothing in the inputs is ever run by the shell
-        args=()
-        while IFS= read -r a; do args+=("$a"); done < <(printf '%s' "$FS_ARGS" | xargs -n1 printf '%s\n')
-        [ -n "$FS_ARGS" ] || args=()
-        mkdir -p "$FS_OUT"
-        code=0
-        node "$GITHUB_ACTION_PATH/bin/framestrip.js" "$FS_URL" ${args[@]+"${args[@]}"} --out "$FS_OUT" > "$FS_OUT/output.txt" 2>&1 || code=$?
-        cat "$FS_OUT/output.txt"
-        { echo '```'; cat "$FS_OUT/output.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-        echo "dir=$FS_OUT" >> "$GITHUB_OUTPUT"
-        exit "$code"
+      run: node "$GITHUB_ACTION_PATH/scripts/action.mjs" capture
     - id: upload
       if: ${{ !cancelled() && steps.capture.outputs.dir }}
       uses: actions/upload-artifact@v7
@@ -52,8 +52,30 @@ runs:
         name: ${{ inputs.name }}
         path: ${{ steps.capture.outputs.dir }}
         if-no-files-found: ignore
+    # the picture once more, not zipped, so that it opens in the browser
+    - id: picture
+      if: ${{ !cancelled() && steps.capture.outputs.picture }}
+      continue-on-error: true
+      uses: actions/upload-artifact@v7
+      with:
+        path: ${{ steps.capture.outputs.picture }}
+        archive: false
+        overwrite: true
     - if: ${{ !cancelled() && steps.upload.outputs.artifact-url }}
       shell: bash
       env:
         URL: ${{ steps.upload.outputs.artifact-url }}
-      run: echo "[Download the filmstrip]($URL)" >> "$GITHUB_STEP_SUMMARY"
+        PICTURE: ${{ steps.picture.outputs.artifact-url }}
+      run: |
+        if [ -n "$PICTURE" ]; then echo "[See the frames around each problem]($PICTURE)" >> "$GITHUB_STEP_SUMMARY"; echo >> "$GITHUB_STEP_SUMMARY"; fi
+        echo "[Download the filmstrip]($URL)" >> "$GITHUB_STEP_SUMMARY"
+    - name: Comment
+      if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.capture.outputs.dir && (inputs.comment == 'true' || (inputs.comment == '' && inputs.baseline != '')) }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        FS_NAME: ${{ inputs.name }}
+        FS_OUT: ${{ steps.capture.outputs.dir }}
+        FS_LINK: ${{ steps.upload.outputs.artifact-url }}
+        FS_PICTURE: ${{ steps.picture.outputs.artifact-url }}
+      run: node "$GITHUB_ACTION_PATH/scripts/action.mjs" comment

@@ -39,6 +39,11 @@ Options
   --open                   open the strip when done
   --fail-on error|warn     exit 1 when a finding is at least this bad, for CI
 
+Baseline (plain files, for git or a CI artifact)
+  --save-baseline <dir>    this motion is the approved one: write it there
+  --compare-baseline <dir> exit 1 when it moves differently now, and show the frames where
+  --pr                     also write anomaly.png and comment.md, ready for a pull request
+
 Selectors are CSS, or Playwright's: "text=Save", "role=button[name=Save]".`;
 
 /** @param {string[]} argv @returns {Promise<number>} the exit code */
@@ -61,7 +66,7 @@ async function run(argv) {
     options: {
       click: str, hover: str, focus: str, press: str, scroll: str, fill: str, before: { type: "string", multiple: true },
       frames: str, duration: str, max: str, viewport: str, dark: bool, "reduced-motion": bool, full: bool, "storage-state": str,
-      out: str, video: str, slow: str, json: bool, open: bool, "fail-on": str, help: { type: "boolean", short: "h" }, version: { type: "boolean", short: "v" },
+      out: str, video: str, slow: str, json: bool, open: bool, "save-baseline": str, "compare-baseline": str, pr: bool, "fail-on": str, help: { type: "boolean", short: "h" }, version: { type: "boolean", short: "v" },
     },
   });
   if (v.version) { console.log(version); return 0; }
@@ -96,13 +101,15 @@ async function run(argv) {
   const r = await framestrip(demo ? DEMO : target, {
     action, before: v.before?.map(parseAction), viewport, frames: num(v.frames, "frames", 2, 16), duration: num(v.duration, "duration", 50, 30000), max: num(v.max, "max", 50, 30000),
     colorScheme: v.dark ? "dark" : "light", checkReduced: v["reduced-motion"], full: v.full, storageState: v["storage-state"], out: v.out ?? ".framestrip",
+    saveBaseline: v["save-baseline"], compareBaseline: v["compare-baseline"], pr: v.pr,
     video: v.video, slow: num(v.slow, "slow", 1, 20),
   });
   if (v.json) console.log(JSON.stringify(r.report, null, 2));
-  else console.log(`${r.text}\n\n${r.files?.strip}\n${r.files?.report}${r.video ? `\n${r.video}` : ""}`);
-  if (v.open && r.files) openFile(r.files.strip);
+  else console.log([`${r.text}\n`, r.files?.strip, r.files?.report, r.files?.anomaly, r.files?.comment, r.video, v["save-baseline"] && `baseline saved in ${v["save-baseline"]}`].filter(Boolean).join("\n"));
+  if (v.open && r.files) openFile(r.files.anomaly ?? r.files.strip);
   const bad = r.report.findings.some((f) => f.level === "error" || (level === "warn" && f.level === "warn"));
-  return level && bad ? 1 : 0;
+  const changed = !!r.report.changes?.some((c) => c.level !== "info");
+  return changed || (level && bad) ? 1 : 0;
 }
 
 /** @param {string | undefined} s @param {string} name @param {number} min @param {number} max */

@@ -82,6 +82,60 @@ it.concurrent("a digit that rolls and is swapped at the end is not a jump, the s
   expect(await run(roll("roll-bug", false))).toEqual(["jump"]);
 });
 
+it.concurrent("waits for a late timer of the click, but not for one that is far off", async ({ expect }) => {
+  const late = (name, js) => page(name, `<style>#p{opacity:0;transition:opacity .1s}#p.on{opacity:1}</style><button id="b">x</button><p id="p">hi</p><script>${js}</script>`);
+  const run = (f) => capture(f, { browser, action: parseAction("click:#b"), shots: false });
+  const [a, b] = await Promise.all([run(late("late", 'b.onclick = () => setTimeout(() => { p.className = "on"; }, 700);')), run(late("far", 'b.onclick = () => setTimeout(() => { p.className = "on"; }, 5000);'))]);
+  expect(a.analysis.start).toBeGreaterThanOrEqual(690);
+  expect(rules(a.analysis)).toEqual(["late-response"]);
+  expect(rules(b.analysis)).toEqual(["nothing-moved"]);
+  expect(b.analysis.findings[0].message).toBe("nothing changed within 250 ms after click #b");
+});
+
+it.concurrent("a slide that wraps around out of sight is fine, one that wraps in view is a jump", async ({ expect }) => {
+  const f = (name, edge) => page(name, `<style>#v{position:relative;width:400px;height:90px;overflow:hidden}.s{position:absolute;width:200px;height:90px;background:#ccd}</style><button id="b">x</button><div id="v"><div class="s" id="s0"></div><div class="s" id="s1"></div><div class="s" id="s2"></div></div><script>
+    const put = (d) => [...v.children].forEach((e, i) => { let x = i * 200 - d; if (x <= ${edge}) x += 600; e.style.transform = "translateX(" + x + "px)"; });
+    put(0); b.onclick = () => { const t0 = performance.now(); requestAnimationFrame(function step(t) { const k = Math.min(1, (t - t0) / 400); put(330 * k); if (k < 1) requestAnimationFrame(step); }); };</script>`);
+  const run = async (file) => rules((await capture(file, { browser, action: parseAction("click:#b"), shots: false })).analysis);
+  expect(await run(f("wrap-ok", -200))).toEqual([]);
+  expect(await run(f("wrap-bug", -90))).toContain("jump");
+});
+
+it.concurrent("an endless strip may start over in view when copies take its place, on both ends", async ({ expect }) => {
+  // slides of 200 px in a 400 px window, going one way or the other past the point where the strip starts over
+  const f = (name, slides, from, by) => page(name, `<style>#v{width:400px;height:90px;overflow:hidden}#t{display:flex;width:max-content}#t div{width:200px;height:90px;flex:none}</style><button id="b">x</button><div id="v"><div id="t"></div></div><script>
+    t.innerHTML = [..."${slides}"].map((c) => "<div>" + c + "</div>").join("");
+    const put = (d) => { t.style.transform = "translateX(" + -((d + 600) % 600) + "px)"; };
+    put(${from}); b.onclick = () => { const t0 = performance.now(); requestAnimationFrame(function step(n) { const k = Math.min(1, (n - t0) / 500); put(${from} + ${by} * k); if (k < 1) requestAnimationFrame(step); }); };</script>`);
+  const run = async (file) => rules((await capture(file, { browser, action: parseAction("click:#b"), shots: false })).analysis);
+  const all = await Promise.all([f("strip-ok", "ABCABC", 420, 400), f("strip-back-ok", "ABCABC", 180, -400), f("strip-bug", "ABC", 420, 400), f("strip-back-bug", "ABCA", 180, -400), f("strip-other", "ABCXYZ", 420, 400)].map(run));
+  expect(all).toEqual([[], [], ["jump"], ["jump"], ["jump"]]);
+});
+
+it.concurrent("the picture decides: a change that leaves it as it was is not reported, the same change in view is", async ({ expect }) => {
+  const run = async (name, html) => rules((await capture(page(name, html), { browser, action: parseAction("click:#b"), viewport: [500, 300] })).analysis);
+  // a top layer fades in, then hands over to the layer below, which shows the same colour, or does not
+  const layers = (below) => `<style>.l{position:absolute;left:0;top:60px;width:200px;height:90px;background:#2457f5}#top{background:#b3261e;opacity:0;transition:opacity .2s}#top.in{opacity:1}#top.off{opacity:0;transition:none}</style><button id="b">x</button><div class="l" id="base"></div><div class="l" id="top"></div><script>
+    const top_ = document.getElementById("top"); let n = 0;
+    top_.ontransitionend = () => { if (n++) return; base.style.background = "${below}"; top_.className = "l off"; setTimeout(() => { top_.className = "l in"; }, 60); };
+    b.onclick = () => { top_.classList.add("in"); };</script>`;
+  // the page is laid out again 540 ms after the click, behind a cover or in plain sight
+  const cover = (color) => `<style>#c{position:fixed;inset:0;background:${color};opacity:0;transition:opacity .2s;pointer-events:none}#c.on{opacity:1}#a{height:40px;background:#fc6}#a.big{height:160px}#t{height:120px;background:#cde}</style><button id="b">x</button><div id="a"></div><div id="t">text</div><div id="c"></div><script>
+    b.onclick = () => { c.className = "on"; setTimeout(() => { a.className = "big"; }, 540); setTimeout(() => { c.className = ""; }, 620); };</script>`;
+  // the answer waits for an animation, on something invisible or on something people see
+  const wait = (css) => `<style>#o{width:100px;height:60px;background:#b3261e;${css}}#n{opacity:0;transition:opacity .1s}#n.on{opacity:1}</style><button id="b">x</button><div id="o"></div><p id="n">new</p><script>
+    b.onclick = async () => { await o.animate({ translate: ["0 0", "0 20px"] }, { duration: 300, fill: "forwards" }).finished; n.className = "on"; };</script>`;
+  expect(await Promise.all([run("layer-ok", layers("#b3261e")), run("layer-bug", layers("#14643c")), run("cover-ok", cover("#14213d")), run("cover-bug", cover("transparent"))])).toEqual([[], ["flicker"], [], ["layout-shift", "late-response"]]); // a transparent cover is no answer to a click either
+  expect(await Promise.all([run("wait-ok", wait("")), run("wait-bug", wait("visibility:hidden"))])).toEqual([[], ["late-response"]]);
+});
+
+it.concurrent("names a height tweened by a script, and accepts a colour as an answer to a click", async ({ expect }) => {
+  const tween = page("tween", `<button id="b">x</button><div id="p" style="height:0;overflow:hidden">text</div><footer>f</footer><script>b.onclick = () => { const t0 = performance.now(); requestAnimationFrame(function s(t) { const k = Math.min(1, (t - t0) / 300); p.style.height = 90 * k + "px"; if (k < 1) requestAnimationFrame(s); }); };</script>`);
+  expect((await capture(tween, { browser, action: parseAction("click:#b"), shots: false })).analysis.findings.map((x) => [x.rule, x.element])).toEqual([["layout-property", "#p"]]);
+  const pressed = page("pressed", `<style>#p{opacity:0;transition:opacity .1s}#p.on{opacity:1}</style><button id="b">x</button><p id="p">hi</p><script>b.onclick = () => { b.style.background = "navy"; setTimeout(() => { p.className = "on"; }, 200); };</script>`);
+  expect(rules((await capture(pressed, { browser, action: parseAction("click:#b"), viewport: [400, 300] })).analysis)).toEqual([]);
+});
+
 it.concurrent("captures the page load from time zero, and loops do not hold it open", async ({ expect }) => {
   const f = page("load", `<style>h1{animation:up .3s both}@keyframes up{from{opacity:0;translate:0 30px}}i{display:block;width:20px;height:20px;animation:s 1s linear infinite}@keyframes s{to{rotate:360deg}}</style><h1>Title</h1><i></i>`);
   const r = await capture(f, { browser, shots: false });
@@ -142,10 +196,19 @@ it.concurrent("serves the tool over MCP and returns an image", async ({ expect }
     const init = await ask(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
     expect(init.result.serverInfo.name).toBe("framestrip");
     send({ method: "notifications/initialized" });
-    expect((await ask(2, "tools/list", {})).result.tools.map((t) => t.name)).toEqual(["capture_motion"]);
+    const { tools } = (await ask(2, "tools/list", {})).result;
+    expect(tools.map((t) => t.name)).toEqual(["capture_motion"]);
     const ok = (await ask(3, "tools/call", { name: "capture_motion", arguments: { url: "examples/demo.html", action: "click:#open", viewport: "760x440" } })).result;
-    expect(ok.content[0].text).toMatch(/flicker {2}#toast/);
+    expect(ok.content[0].text).toMatch(/^E flicker #toast @117-250ms \[opacity\]: /m);
     expect(ok.content[1]).toMatchObject({ type: "image", mimeType: "image/png" });
+    // an agent pays for every character, on every turn: the definition once, the answer each time
+    const [quiet, full] = await Promise.all([{ image: false }, { image: false, detail: "full" }].map(async (o, i) => (await ask(10 + i, "tools/call", { name: "capture_motion", arguments: { url: "examples/demo.html", action: "click:#open", viewport: "760x440", ...o } })).result));
+    const size = { definition: JSON.stringify(tools[0]).length, compact: quiet.content[0].text.length, full: full.content[0].text.length, reply: JSON.stringify(quiet).length };
+    expect(quiet.content).toEqual([ok.content[0]]);
+    expect(size.compact).toBeLessThan(850); // three findings, each with selector, window, property, message and check
+    expect(size.reply).toBeLessThan(size.compact + 100); // no second copy of the same facts
+    expect(size.compact).toBeLessThan(size.full);
+    expect(size.definition).toBeLessThan(3600);
     const bad = (await ask(4, "tools/call", { name: "capture_motion", arguments: { url: "package.json" } })).result;
     expect(bad.isError).toBe(true);
   } finally { child.kill(); }
@@ -167,4 +230,38 @@ it.concurrent.skipIf(!hasFfmpeg)("saves the motion as a 60 fps video with every 
 
 it.concurrent("says which video names work before it starts", async ({ expect }) => {
   await expect(framestrip("examples/demo.html", { browser, video: "clip.avi" })).rejects.toThrow(".mp4, .webm or .gif");
+});
+
+// What people can see must not be taken for something nobody can see.
+const BACK = "@keyframes m{from{translate:0 0}to{translate:200px 0}}.go{animation:m .3s}", FLICK = "@keyframes f{from{opacity:0}to{opacity:1}}.go{animation:f .2s .1s}";
+const BLUE = "width:100px;height:80px;background:#36c";
+const visible = {
+  "a jump in a wrapper without a height": ["jump", `<style>${BACK}#t{position:relative}#k{position:absolute;${BLUE}}</style>`, `<div id="t"><div id="k"></div></div>`],
+  "a jump that shows only outside the wrapper": ["jump", `<style>${BACK}#t{position:relative;height:20px;width:200px}#k{position:absolute;top:40px;${BLUE}}</style>`, `<div id="t"><div id="k"></div></div>`],
+  "a flicker in a wrapper without a height": ["flicker", `<style>${FLICK}#t{position:relative}#k{position:absolute;${BLUE}}</style>`, `<div id="t"><div id="k"></div></div>`],
+  "a flicker below a header that clips on one axis": ["flicker", `<style>${FLICK}#h{overflow-x:clip;height:40px;position:relative;background:#eee}#t{position:absolute;top:50px;${BLUE}}</style>`, `<div id="h"><div id="t">menu</div></div>`],
+  "a flicker of HTML inside an SVG": ["flicker", `<style>${FLICK}#t{${BLUE}}</style>`, `<svg width="300" height="200"><foreignObject width="300" height="200"><div id="t">x</div></foreignObject></svg>`],
+  "a flicker in a hidden parent": ["flicker", `<style>${FLICK}#h{overflow:hidden;visibility:hidden}#t{visibility:visible;${BLUE}}</style>`, `<div id="h"><div id="t">x</div></div>`],
+  "a flicker of a very pale panel": ["flicker", `<style>${FLICK}#t{width:300px;height:180px;background:#f9fafb}</style>`, `<div id="t"></div>`],
+};
+for (const [name, [rule, css, html]] of Object.entries(visible)) it.concurrent(`sees ${name}`, async ({ expect }) => {
+  const f = page(`seen-${name.replace(/\W/g, "-")}`, `${css}<button id="b">x</button>${html}<script>b.onclick=()=>t.classList.add("go")</script>`);
+  expect(rules((await capture(f, { browser, action: parseAction("click:#b"), settle: 100, viewport: [600, 500] })).analysis)).toContain(rule);
+});
+
+it.concurrent("an endless strip whose copies look different does not start over unnoticed", async ({ expect }) => {
+  const strip = (hot) => page(`strip-${hot}`, `<style>#v{width:400px;height:90px;overflow:hidden}#s{display:flex;width:max-content}#s div{box-sizing:border-box;width:200px;height:90px;flex:none;background:#eee}#s .hot{border:12px solid #c00}</style>
+    <button id="b">x</button><div id="v"><div id="s">${[0, 1, 2, 3, 4, 5].map((i) => `<div${i === hot ? ' class="hot"' : ""}></div>`).join("")}</div></div><script>const put=d=>{s.style.transform="translateX("+-(d%600)+"px)"};put(420);
+    b.onclick=()=>{const t0=performance.now();requestAnimationFrame(function f(n){const k=Math.min(1,(n-t0)/500);put(420+400*k);if(k<1)requestAnimationFrame(f)})}</script>`);
+  const o = { browser, action: parseAction("click:#b"), settle: 100, viewport: [600, 500] };
+  const [bad, good] = await Promise.all([capture(strip(3), o), capture(strip(-1), o)]);
+  expect(rules(bad.analysis)).toContain("jump");
+  expect(rules(good.analysis)).not.toContain("jump");
+});
+
+it.concurrent("a timer that is due on a frame always fires in that frame", async ({ expect }) => {
+  const f = page("due", `<button id="b">x</button><div id="t" style="width:50px;height:50px"></div><script>b.onclick=()=>{for(const [d,x] of [[50,20],[200,60],[350,100]])setTimeout(()=>{t.style.marginLeft=x+"px"},d)}</script>`);
+  const runs = await Promise.all([0, 13, 27, 41, 58].map((settle) => capture(f, { browser, action: parseAction("click:#b"), settle, shots: false })));
+  const steps = runs.map((r) => { const t = r.data.tracks.find((q) => q.label === "#t"); return r.data.times.filter((_, i) => i > 0 && t.boxes[i][0] !== t.boxes[i - 1][0]).map(Math.round).join(); });
+  expect(new Set(steps)).toEqual(new Set(["50,200,350"]));
 });

@@ -6,6 +6,7 @@ import { installClock } from "./clock.js";
 import { UserError } from "./errors.js";
 import { installProbe } from "./probe.js";
 import { showAction } from "./actions.js";
+import { firstPaint, markStill } from "./picture.js";
 
 /** @typedef {import("playwright-core").Page} Page */
 /** @typedef {import("./actions.js").Action} Action */
@@ -42,6 +43,7 @@ import { showAction } from "./actions.js";
 
 export const STEP = 1000 / 60;
 const QUIET = 250; // ms without any change that count as "finished"
+const PATIENCE = 1000; // ms to wait for the first change, while a timer set by the action is still due
 
 /** @param {string} target @param {CaptureOptions} [o] @returns {Promise<Capture>} */
 export async function capture(target, o = {}) {
@@ -65,51 +67,72 @@ export async function capture(target, o = {}) {
 
     const run = await prepare(page, action);
     if (run.note) notes.push(run.note);
-    await page.evaluate(installProbe);
-    await page.evaluate(() => { const w = /** @type {any} */ (window); w.__framestrip.freeze(); w.__framestrip.mark(); w.__framestripProbe.start(); });
-    const wantShots = o.shots !== false;
-    const shoot = () => page.screenshot({ type: "jpeg", quality: o.everyFrame ? 96 : 85, caret: "initial", animations: "allow" });
-    /** @type {Shot[]} */
-    const shots = wantShots ? [{ t: 0, jpeg: await shoot() }] : [];
-    const nav = page.url();
-    await run.fire();
-
-    const limit = o.duration ?? o.max ?? 3000, steps = Math.max(1, Math.round(limit / STEP));
-    let quietFrom = 0, i = 1, done = false;
-    for (; i <= steps; i++) {
-      const s = await page.evaluate(async (ms) => {
-        const w = /** @type {any} */ (window);
-        if (!w.__framestripProbe) return null;
-        w.__framestrip.step(ms);
-        await w.__framestrip.settle();
-        return { dirty: w.__framestripProbe.sample(), busy: w.__framestrip.busy(100) };
-      }, STEP).catch(() => null);
-      if (!s) throw new UserError(`the action opened another page (${page.url() === nav ? "it reloaded" : page.url()}). Capture that page's load instead: framestrip <url>`);
-      // every frame early on, where most interface motion happens; sparser later
-      const every = o.everyFrame || i <= 24 ? 1 : i <= 60 ? 2 : 6;
-      if (wantShots && i % every === 0) shots.push({ t: i * STEP, jpeg: await shoot() });
-      if (s.dirty || s.busy.animations || (i * STEP < 1000 && s.busy.timers)) quietFrom = i;
-      if (!o.duration && (i - quietFrom) * STEP >= QUIET) { done = true; break; }
-    }
-    /** @type {import("./probe.js").ProbeData} */
-    const data = await page.evaluate(() => /** @type {any} */ (window).__framestripProbe.finish());
-    const analysis = analyze(data, { interaction: !onLoad });
-    if (data.truncated) notes.push("the page has over 4000 elements; only the first 4000 were measured");
-    if (data.scrollDriven) notes.push(`${data.scrollDriven} scroll-driven animation(s) follow the scroll position, not the clock`);
-    const cut = !o.duration && !done;
-    if (cut) notes.push(`still moving after ${limit} ms; raise --max to see the end`);
-    if (!analysis.motions.length) {
-      const painted = shots.some((s) => !s.jpeg.equals(shots[0].jpeg));
-      analysis.findings.unshift(painted
-        ? { rule: "paint-only", level: "info", element: null, message: "pixels changed but no element moved (canvas, video, or an instant colour change)", fix: "read the strip; there is no geometry to measure" }
-        : onLoad ? { rule: "nothing-moved", level: "info", element: null, message: "nothing moves while the page loads", fix: "to see an interaction, name it: click, hover, focus, press, scroll or fill" }
-        : { rule: "nothing-moved", level: "error", element: null, message: `nothing changed after ${showAction(action)}`, fix: "check the selector, and that the handler or :hover rule applies at this viewport" });
-    }
-    return { url, action: showAction(action), viewport, duration: Math.round((Math.min(i, steps)) * STEP), cut, shots, data, analysis, pointer: run.at ?? null, notes };
+    const r = await record(page, { ...run, type: action.type, name: showAction(action) }, { ...o, viewport, opener: browser });
+    return { url, action: showAction(action), viewport, ...r, pointer: run.at ?? null, notes: [...notes, ...r.notes] };
   } finally {
     await ctx.close();
     if (!o.browser) await browser.close();
   }
+}
+
+/** Opens helper pages: a browser, or anything else with a `newPage`. @typedef {Pick<import("playwright-core").Browser, "newPage">} Opener */
+
+/** The part that needs only a page with the clock in it: freeze, act, step, measure. The page stays frozen afterwards.
+ * @param {Page} page
+ * @param {{ type: string, name: string, fire: () => Promise<unknown> }} run  what to do once time stands still
+ * @param {Pick<CaptureOptions, "shots" | "everyFrame" | "duration" | "max"> & { viewport: [number, number], opener: Opener }} o
+ * @returns {Promise<Pick<Capture, "duration" | "cut" | "shots" | "data" | "analysis" | "notes">>} */
+export async function record(page, run, o) {
+  const onLoad = run.type === "load", viewport = o.viewport;
+  /** @type {string[]} */
+  const notes = [];
+  await page.evaluate(installProbe);
+  await page.evaluate(async () => { const w = /** @type {any} */ (window); w.__framestrip.freeze(); w.__framestrip.mark(); w.__framestripProbe.start(); await w.__framestrip.seekVideos(); });
+  const wantShots = o.shots !== false;
+  const shoot = () => page.screenshot({ type: "jpeg", quality: o.everyFrame ? 96 : 85, caret: "hide", animations: "allow" });
+  /** @type {Shot[]} */
+  const shots = wantShots ? [{ t: 0, jpeg: await shoot() }] : [];
+  const nav = page.url();
+  await run.fire();
+
+  const limit = o.duration ?? o.max ?? 3000, steps = Math.max(1, Math.round(limit / STEP));
+  let quietFrom = 0, i = 1, done = false, moved = false;
+  for (; i <= steps; i++) {
+    const s = await page.evaluate(async ([ms, late]) => {
+      const w = /** @type {any} */ (window);
+      if (!w.__framestripProbe) return null;
+      w.__framestrip.step(ms);
+      await w.__framestrip.settle();
+      return { dirty: w.__framestripProbe.sample(), busy: w.__framestrip.busy(100, late) };
+    }, [STEP, onLoad ? -1 : PATIENCE - i * STEP]).catch(() => null);
+    if (!s) throw new UserError(`the action opened another page (${page.url() === nav ? "it reloaded" : page.url()}). Capture that page's load instead: framestrip <url>`);
+    // every frame early on, where most interface motion happens; sparser later
+    const every = o.everyFrame || i <= 60 ? 1 : 6;
+    if (wantShots && i % every === 0) shots.push({ t: i * STEP, jpeg: await shoot() });
+    moved ||= s.dirty || s.busy.animations > 0;
+    if (s.dirty || s.busy.animations || (i * STEP < 1000 && s.busy.timers) || (!moved && s.busy.late)) quietFrom = i;
+    if (!o.duration && (i - quietFrom) * STEP >= QUIET) { done = true; break; }
+  }
+  /** @type {import("./probe.js").ProbeData} */
+  const data = await page.evaluate(() => /** @type {any} */ (window).__framestripProbe.finish());
+  const about = { interaction: !onLoad, action: run.type, painted: firstPaint(shots) };
+  let analysis = analyze(data, about);
+  if (analysis.findings.some((f) => /^(flicker|jump|layout-shift)$/.test(f.rule)) && await markStill(o.opener, shots, data, viewport, new Set(analysis.findings.map((f) => f.element)))) analysis = analyze(data, about);
+  if (data.truncated) notes.push("the page has over 4000 elements; only the first 4000 were measured");
+  if (data.scrollDriven) notes.push(`${data.scrollDriven} scroll-driven animation(s) follow the scroll position, not the clock`);
+  const { live, late } = await page.evaluate(() => /** @type {any} */ (window).__framestrip.videos());
+  if (live) notes.push(`${live} video(s) ran in real time: a live stream, or a server that does not answer range requests`);
+  if (late) notes.push(`${late} video(s) took too long to show a frame, so the strip may have an older one`);
+  const cut = !o.duration && !done, duration = Math.round(Math.min(i, steps) * STEP);
+  if (cut) notes.push(`still moving after ${limit} ms; raise --max to see the end`);
+  if (!analysis.motions.length) {
+    const painted = shots.some((s) => !s.jpeg.equals(shots[0].jpeg));
+    analysis.findings.unshift(painted
+      ? { rule: "paint-only", level: "info", element: null, message: "pixels changed but no element moved (canvas, video, or an instant colour change)", fix: "read the strip; there is no geometry to measure" }
+      : onLoad ? { rule: "nothing-moved", level: "info", element: null, message: "nothing moves while the page loads", fix: "to see an interaction, name it: click, hover, focus, press, scroll or fill" }
+      : { rule: "nothing-moved", level: "error", element: null, message: `nothing changed within ${duration} ms after ${run.name}`, at: [0, duration], fix: "check the selector, and that the handler or :hover rule applies at this viewport; if it waits for the network, capture longer with a duration" });
+  }
+  return { duration, cut, shots, data, analysis, notes };
 }
 
 /** @param {Page} page @param {string} url @param {boolean} onLoad @param {number} settle */
@@ -140,7 +163,7 @@ async function open(page, url, onLoad, settle) {
 
 /** Everything that may take real time happens here, before the freeze. @param {Page} page @param {Action} a
  * @returns {Promise<{ fire: () => Promise<void>, at?: [number, number], note?: string }>} */
-async function prepare(page, a) {
+export async function prepare(page, a) {
   if (a.type === "load") return { fire: async () => {} };
   if (a.type === "press") return { fire: () => page.keyboard.press(a.key) };
   if (a.type === "wait") return { fire: async () => {} };

@@ -8,12 +8,12 @@ import * as z from "zod";
 import { parseAction } from "./actions.js";
 import { toUrl } from "./browser.js";
 import { UserError } from "./errors.js";
-import { framestrip } from "./report.js";
+import { compact, framestrip } from "./report.js";
 
 const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 
-const DESCRIPTION = `See an animation on a web page. Freezes the page's clock, performs one action (or the page load), steps time 1/60 s at a time and returns ONE image with the frames in order and their exact times, plus the measured motion of every element (from, to, start, end, easing, overshoot) and likely bugs: flicker, one-frame jumps, animated layout properties, layout shift, late response.
-Use it after writing or changing any transition, animation, menu, modal, toast, accordion or hover effect, and when someone says an animation looks wrong. A normal screenshot cannot show these. Run it again after the fix to confirm.`;
+const DESCRIPTION = `See an animation on a web page. Freezes the page's clock, performs one action (or the page load), steps time 1/60 s at a time and returns ONE image with the frames in order and their times, plus one line per likely bug (flicker, one-frame jump, animated layout property, layout shift, late response): selector, time window in ms, [CSS property to suspect], what happened, what to check.
+Use it after writing or changing any transition, animation, menu, modal, toast, accordion or hover effect, and when someone says an animation looks wrong. A normal screenshot cannot show these. Run it again after the fix, with image: false, to confirm.`;
 
 /** Pages on http(s), or .html files inside the working directory. @param {string} target @param {string} [cwd] */
 export function allowed(target, cwd = process.cwd()) {
@@ -39,6 +39,8 @@ export function createServer() {
       dark: z.boolean().optional().describe("Use prefers-color-scheme: dark"),
       check_reduced_motion: z.boolean().optional().describe("Also run with prefers-reduced-motion: reduce and report what still moves"),
       full_page_view: z.boolean().optional().describe("Show the whole viewport in each frame (default: crop to where things move)"),
+      image: z.boolean().optional().describe("Default true. false = text only, enough to confirm a fix"),
+      detail: z.enum(["compact", "full"]).optional().describe('"full" lists every motion with its easing (default compact)'),
     }),
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   }, async (a) => {
@@ -48,7 +50,8 @@ export function createServer() {
         viewport: a.viewport ? /** @type {[number, number]} */ (a.viewport.split("x").map(Number)) : undefined,
         colorScheme: a.dark ? "dark" : "light", checkReduced: a.check_reduced_motion, full: a.full_page_view,
       });
-      return { content: [{ type: "text", text: r.text }, { type: "image", data: r.png.toString("base64"), mimeType: "image/png" }] };
+      const text = { type: /** @type {const} */ ("text"), text: a.detail === "full" ? r.text : compact(r.report) };
+      return { content: a.image === false ? [text] : [text, { type: "image", data: r.png.toString("base64"), mimeType: "image/png" }] };
     } catch (e) {
       return { isError: true, content: [{ type: "text", text: e instanceof Error ? e.message : String(e) }] };
     }

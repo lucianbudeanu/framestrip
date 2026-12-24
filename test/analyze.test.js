@@ -1,5 +1,6 @@
 import { describe as group, expect, it } from "vitest";
-import { analyze, describe as path, isCarried, isLayoutProperty, unwrap } from "../src/analyze.js";
+import { analyze, describe as path, findDip, isCarried, isLayoutProperty, unexpectedShift, unwrap } from "../src/analyze.js";
+import { STEP } from "../src/capture.js";
 import { ramp, rules, samples } from "./helpers.js";
 
 group("what moved", () => {
@@ -71,6 +72,59 @@ group("what looks wrong", () => {
     const el = [{ label: "p", at: (t) => ({ y: t ? 60 : 0 }) }];
     expect(rules(analyze(samples(el, { shift: 0.3 })))).toEqual(["layout-shift"]);
     expect(rules(analyze(samples(el, { shift: 0.05 })))).toEqual([]);
+  });
+});
+
+group("what only looks like a bug", () => {
+  const dips = (f, ms = 400) => findDip(Array.from({ length: Math.round(ms / STEP) + 1 }, (_, i) => f(i * STEP)), STEP) > 0;
+  it("a fade out and in is a choice, a cut to nothing or back is a flicker", () => {
+    expect(dips((t) => (t < 100 ? ramp(t, 1, 0, 0, 100) : ramp(t, 0, 1, 100, 300)))).toBe(false);
+    expect(dips((t) => (t < 70 ? ramp(t, 1, 0.55, 0, 70) : ramp(t, 0.55, 1, 70, 180)))).toBe(false);
+    expect(dips((t) => (t < 50 ? 1 : ramp(t, 0, 1, 50, 300)))).toBe(true); // cut out
+    expect(dips((t) => (t < 150 ? ramp(t, 1, 0, 0, 150) : 1))).toBe(true); // cut back in: an exit without forwards
+    expect(dips((t) => (t < 100 ? ramp(t, 1, 0, 0, 33) : ramp(t, 0, 1, 150, 183)))).toBe(true); // two frames down, two frames up: nobody reads that as a fade
+  });
+  it("dimmed and kept there is a state, dimmed for two frames is a flicker", () => {
+    expect(dips((t) => (t > 20 && t < 220 ? 0.45 : 1))).toBe(false);
+    expect(dips((t) => (t > 20 && t < 60 ? 0.45 : 1))).toBe(true);
+    expect(dips((t) => (t > 20 && t < 220 ? 0 : 1))).toBe(true); // gone is gone, however long
+  });
+  it("a jump counts only when somebody could see it", () => {
+    const d = () => samples([{ label: "#slide", at: (t) => ({ x: t < 150 ? -t : 800 - t }) }], { ms: 300 });
+    expect(rules(analyze(d()))).toEqual(["jump"]);
+    const hidden = d();
+    hidden.tracks[0].unseen = [9];
+    expect(rules(analyze(hidden))).toEqual([]);
+    const scrolled = d(); // the browser scrolls in real time, so a busy computer skips a part of the way
+    scrolled.tracks[0].rides = [9];
+    expect(rules(analyze(scrolled))).toEqual([]);
+  });
+  it("a delay on hover or while typing is a note, on a click it is a warning, and a colour change is an answer", () => {
+    const d = samples([{ label: "#tip", at: (t) => ({ o: ramp(t, 0, 1, 300, 450) }) }]);
+    const levels = (o) => analyze(d, { interaction: true, ...o }).findings.map((f) => `${f.level} ${f.rule}`);
+    expect(levels({ action: "click" })).toEqual(["warn late-response"]);
+    expect(levels({ action: "hover" })).toEqual(["info late-response"]);
+    expect(levels({ action: "click", painted: { t: STEP, settles: true } })).toEqual([]);
+    expect(levels({ action: "click", painted: { t: 200, settles: true } })).toEqual(["warn late-response"]);
+  });
+  it("layout shifts: what a click opens is expected, late or unexplained ones are not", () => {
+    const open = (y, at = 0) => {
+      const d = samples([{ label: "#new", at: (t) => (t > at ? { y, h: 200 } : null) }, { label: "p", at: (t) => ({ y: t > at ? 300 : 100 }) }], { ms: 900, shift: 0.3 });
+      const sample = d.times.findIndex((t) => t > at);
+      d.shift.entries = [{ value: 0.3, sample, top: 100, sources: ["p"] }];
+      if (y < 0) d.tracks[0].unseen = [sample];
+      return d;
+    };
+    expect(unexpectedShift(open(100), true).score).toBe(0);
+    expect(unexpectedShift(open(100), false).score).toBe(0.3); // nobody clicked
+    expect(unexpectedShift(open(100, 600), true).score).toBe(0.3); // too late to belong to the click
+    expect(unexpectedShift(open(-300), true)).toMatchObject({ score: 0.3, sources: ["p"] }); // came in above the view
+  });
+  it("layout-property: a script that tweens height is named when it pushes others, not when it moves alone", () => {
+    const d = (n) => { const s = samples([{ label: "#panel", at: (t) => ({ h: ramp(t, 0, 90) }) }, { label: "footer", at: (t) => ({ y: 200 + ramp(t, 0, 90) }) }].slice(0, n)); s.tracks[0].scripted = { height: 18 }; return analyze(s); };
+    expect(rules(d(2))).toEqual(["layout-property"]);
+    expect(d(2).motions.map((m) => m.driver)).toEqual(["script", "layout"]);
+    expect(rules(d(1))).toEqual([]);
   });
 });
 

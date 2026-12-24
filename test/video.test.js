@@ -35,14 +35,15 @@ const o = (more) => ({ browser, viewport: [400, 300], everyFrame: true, ...more 
 
 it.concurrent("a video started by a click shows the right frame at every step, and the page sees it play and end", async ({ expect }) => {
   const f = page("click", "", `const L = []; for (const t of ["play", "playing", "pause", "seeking", "seeked", "ended"]) v.addEventListener(t, () => L.push(t));
+    let ready = 0; for (const t of ["canplay", "canplaythrough", "waiting"]) v.addEventListener(t, () => ready++);
     b.onclick = () => { const t0 = performance.now(); v.play().then(() => L.push("resolved"));
       setTimeout(() => { L.push(v.paused, Math.abs(v.currentTime * 1000 - (performance.now() - t0)) < 1); }, 500);
-      setTimeout(() => { L.push(v.paused, v.ended); throw new Error(L.join(" ")); }, 1200); };`);
+      setTimeout(() => { L.push(v.paused, v.ended, ready); throw new Error(L.join(" ")); }, 1200); };`);
   const run = () => capture(f, o({ action: parseAction("click:#b"), duration: 1300 }));
   const a = await run(), frames = await shown(a.shots);
   expect(frames.slice(0, 60)).toEqual(film30(60));
   expect(frames.slice(60).every((n) => n === 29)).toBe(true);
-  expect(a.notes).toEqual([expect.stringContaining("page error: play playing resolved false true pause ended true true")]); // thrown, to get it out of the page
+  expect(a.notes).toEqual([expect.stringContaining("page error: play playing resolved false true pause ended true true 2")]); // thrown, to get it out of the page
   const again = await run();
   expect(again.shots.every((s, i) => s.jpeg.equals(a.shots[i].jpeg))).toBe(true);
 });
@@ -52,8 +53,8 @@ it.concurrent("autoplay starts at the first frame, and a loop goes round on time
   expect((await shown(c.shots)).slice(0, 75)).toEqual([...film30(60), ...film30(15)]);
 });
 
-it.concurrent("follows a pause, a jump and another speed", async ({ expect }) => {
-  const f = page("controls", "", `b.onclick = () => { v.play(); setTimeout(() => v.pause(), 200); setTimeout(() => { v.currentTime = 0.5; v.playbackRate = 2; v.play(); }, 300); };`);
+it.concurrent("follows a pause, two jumps in a row and another speed", async ({ expect }) => {
+  const f = page("controls", "", `b.onclick = () => { v.play(); setTimeout(() => v.pause(), 200); setTimeout(() => { v.currentTime = 0.9; v.currentTime = 0.5; v.playbackRate = 2; v.play(); }, 300); };`);
   const frames = await shown((await capture(f, o({ action: parseAction("click:#b"), duration: 500 }))).shots);
   expect(frames.slice(0, 18)).toEqual([...film30(12), 6, 6, 6, 6, 6, 6]);
   expect(frames.slice(18, 28)).toEqual(Array.from({ length: 10 }, (_, i) => 15 + i));
@@ -86,12 +87,13 @@ it.concurrent("in a Playwright test the video goes on afterwards, and the page n
   const p = await browser.newPage({ viewport: { width: 400, height: 300 } });
   try {
     await installFramestrip(p);
-    await p.goto(`file:///${page("running", "loop", "window.L = []; for (const t of ['play', 'playing', 'pause']) v.addEventListener(t, () => L.push(t)); v.play();").replace(/\\/g, "/").replace(/^\//, "")}`);
+    await p.goto(`file:///${page("running", "loop", "window.L = []; for (const t of ['play', 'playing', 'pause']) v.addEventListener(t, () => { if (t !== L.at(-1)) L.push(t); }); v.play();").replace(/\\/g, "/").replace(/^\//, "")}`);
     await p.waitForFunction(() => window.L.includes("playing"));
     await captureMotion(p, () => p.evaluate(() => { b.style.marginLeft = "20px"; }), { duration: 200 });
     const at = () => p.evaluate(() => ({ paused: v.paused, t: v.currentTime, L: window.L.join(" ") })), x = await at();
     await p.waitForTimeout(150);
     const y = await at();
+    // Chrome itself sends one more "playing" every time a loop goes round, so repeats are left out above
     expect([x.paused, y.paused, y.L]).toEqual([false, false, "play playing"]);
     expect(y.t).not.toBe(x.t);
   } finally { await p.close(); }

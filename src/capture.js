@@ -120,6 +120,9 @@ export async function record(page, run, o) {
   if (analysis.findings.some((f) => /^(flicker|jump|layout-shift)$/.test(f.rule)) && await markStill(o.opener, shots, data, viewport, new Set(analysis.findings.map((f) => f.element)))) analysis = analyze(data, about);
   if (data.truncated) notes.push("the page has over 4000 elements; only the first 4000 were measured");
   if (data.scrollDriven) notes.push(`${data.scrollDriven} scroll-driven animation(s) follow the scroll position, not the clock`);
+  const { live, late } = await page.evaluate(() => /** @type {any} */ (window).__framestrip.videos());
+  if (live) notes.push(`${live} video(s) ran in real time: a live stream, or a server that does not answer range requests`);
+  if (late) notes.push(`${late} video(s) took too long to show a frame, so the strip may have an older one`);
   const cut = !o.duration && !done, duration = Math.round(Math.min(i, steps) * STEP);
   if (cut) notes.push(`still moving after ${limit} ms; raise --max to see the end`);
   if (!analysis.motions.length) {

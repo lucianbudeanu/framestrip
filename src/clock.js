@@ -2,8 +2,8 @@
 //
 // Until `freeze()` the page runs in real time: timers and frames go to the browser, we only keep
 // a list of what is pending. After `freeze()` nothing moves unless `step(ms)` moves it: timers,
-// requestAnimationFrame, performance.now, Date, document.timeline and every CSS / Web Animation
-// advance by exactly that much, however long a screenshot takes.
+// requestAnimationFrame, performance.now, Date, document.timeline, every CSS / Web Animation and
+// every <video> advance by exactly that much, however long a screenshot takes.
 
 /**
  * @typedef {object} AnimationRecord
@@ -37,6 +37,8 @@ export function installClock(opts) {
     pause: Animation.prototype.pause,
     play: Animation.prototype.play,
     reverse: Animation.prototype.reverse,
+    playVideo: HTMLMediaElement.prototype.play,
+    pauseVideo: HTMLMediaElement.prototype.pause,
   };
 
   const EPS = 0.01; // three steps of 1000/60 are 50 ms, whatever the last decimals say: a timer due then fires in that frame, always
@@ -176,6 +178,112 @@ export function installClock(opts) {
     }
   };
 
+  // ---- videos: once frozen, each one is paused and moved by hand too, and the page is told that it plays
+  /** @typedef {{ pos: number, last: number | null, seeking?: boolean, told: number }} Reel  pos: seconds, at virtual time `last` */
+  /** @type {Map<HTMLVideoElement, Reel>} */
+  const reels = new Map(); // playing, and held
+  /** @type {Map<HTMLVideoElement, Reel>} */
+  const starting = new Map(); // told to play, no frame yet
+  /** @type {Set<HTMLVideoElement>} */
+  const ending = new Set(); // on the way to the last frame
+  /** @type {WeakMap<HTMLVideoElement, string[]>} */
+  const hushed = new WeakMap(); // events that only our own pause and play cause
+  /** @type {WeakSet<HTMLVideoElement>} */
+  const waived = new WeakSet(); // waited for once in vain
+  /** @type {Set<HTMLVideoElement>} */
+  const live = new Set(), /** @type {Set<HTMLVideoElement>} */ late = new Set(); // cannot be moved; did not get there in time
+  const media = HTMLMediaElement.prototype;
+  const current = /** @type {any} */ (Object.getOwnPropertyDescriptor(media, "currentTime")), paused = /** @type {any} */ (Object.getOwnPropertyDescriptor(media, "paused"));
+  const videos = () => /** @type {HTMLVideoElement[]} */ ([...document.getElementsByTagName("video")]);
+  const hush = (/** @type {HTMLVideoElement} */ v, /** @type {string[]} */ ...types) => hushed.set(v, [...(hushed.get(v) ?? []), ...types]);
+  const position = (/** @type {HTMLVideoElement} */ v, /** @type {Reel} */ h) => {
+    const at = h.pos + ((now - (h.last ?? now)) / 1000) * v.playbackRate;
+    if (!v.loop) return Math.min(at, v.duration);
+    const left = at % v.duration;
+    return v.duration - left < EPS / 1000 ? 0 : left; // the end of a round is the start of the next
+  };
+  // a millisecond further: file formats round the start of a frame, and exactly there the previous one may still show
+  const show = (/** @type {HTMLVideoElement} */ v, /** @type {number} */ pos) => current.set.call(v, pos + 0.001 < v.duration ? pos + 0.001 : pos);
+  /** @param {HTMLVideoElement} v @param {Reel} h */
+  const holdVideo = (v, h) => {
+    // a live stream has no other moment to go to, and neither has a file from a server without range requests
+    if (!Number.isFinite(v.duration) || !v.seekable.length || !v.seekable.end(v.seekable.length - 1)) { live.add(v); return; }
+    reels.set(v, { ...h, last: h.last ?? now });
+    hush(v, "pause");
+    native.pauseVideo.call(v);
+  };
+  const moveVideos = () => {
+    for (const [v, h] of reels) {
+      if (!v.isConnected) { reels.delete(v); continue; } // the browser stops it too
+      h.pos = position(v, h);
+      h.last = now;
+      if (!v.loop && h.pos >= v.duration - EPS / 1000) { reels.delete(v); ending.add(v); hush(v, "seeking", "seeked"); show(v, v.duration); } else show(v, h.pos);
+    }
+  };
+  const awaited = (/** @type {HTMLVideoElement} */ v) => !waived.has(v) && (v.seeking || starting.has(v) || ((reels.has(v) || ending.has(v)) && v.readyState < 2)
+    || (v.autoplay && v.readyState > 0 && v.networkState === 2 && !v.played.length && paused.get.call(v))); // about to start by itself
+  /** Waits until every video shows the frame of this step. */
+  const seekVideos = async () => {
+    const all = videos(), until = native.now() + 2000;
+    if (!all.length) return;
+    for (;;) {
+      const missing = all.filter(awaited);
+      if (!missing.length) break;
+      if (native.now() > until) {
+        for (const v of missing) { waived.add(v); if (reels.has(v)) late.add(v); const s = starting.get(v); if (s) s.last = null; }
+        break;
+      }
+      const before = reels.size;
+      await new Promise((r) => native.setTimeout(r, 1));
+      if (reels.size > before) moveVideos(); // it started: on to where it is by now
+    }
+    for (const v of ending) { ending.delete(v); for (const type of ["timeupdate", "pause", "ended"]) v.dispatchEvent(new Event(type)); }
+  };
+  for (const type of ["play", "playing", "pause", "seeking", "seeked", "timeupdate", "emptied"]) window.addEventListener(type, (e) => {
+    const v = e.target;
+    if (!(v instanceof HTMLVideoElement) || !e.isTrusted) return;
+    const mine = hushed.get(v) ?? [], i = mine.indexOf(type);
+    if (i >= 0) { mine.splice(i, 1); e.stopImmediatePropagation(); return; }
+    if (!frozen) return;
+    const h = reels.get(v);
+    if (type === "emptied") { reels.delete(v); starting.delete(v); live.delete(v); waived.delete(v); }
+    else if (h && type === "timeupdate") { if (now - h.told < 250 - EPS) e.stopImmediatePropagation(); else h.told = now; } // as often as in real time
+    else if (h && (type === "seeking" || type === "seeked")) { if (!h.seeking) e.stopImmediatePropagation(); else if (type === "seeked") h.seeking = false; }
+    else if (!h && type === "play" && !starting.has(v)) starting.set(v, { pos: v.currentTime < 0.1 ? 0 : v.currentTime, last: now, told: now }); // autoplay, or the browser's own controls
+    else if (!h && type === "playing") { const s = starting.get(v); starting.delete(v); if (!live.has(v)) holdVideo(v, s ?? { pos: v.currentTime, last: now, told: now }); }
+  }, true);
+  media.play = function () {
+    const v = /** @type {HTMLVideoElement} */ (/** @type {unknown} */ (this));
+    if (!frozen || !(v instanceof HTMLVideoElement) || v.getRootNode() !== document) return native.playVideo.call(this);
+    if (reels.has(v)) return Promise.resolve();
+    if (paused.get.call(v)) starting.set(v, { pos: v.ended ? 0 : v.currentTime, last: now, told: now });
+    const p = native.playVideo.call(v);
+    p.catch(() => starting.delete(v));
+    return p;
+  };
+  media.pause = function () {
+    const v = /** @type {HTMLVideoElement} */ (/** @type {unknown} */ (this)), h = reels.get(v);
+    starting.delete(v);
+    if (!h) return native.pauseVideo.call(this);
+    reels.delete(v);
+    hush(v, "seeking", "seeked");
+    show(v, position(v, h));
+    native.setTimeout(() => { for (const type of ["timeupdate", "pause"]) v.dispatchEvent(new Event(type)); }, 0);
+  };
+  Object.defineProperty(media, "paused", { ...paused, get() { return reels.has(this) ? false : paused.get.call(this); } });
+  Object.defineProperty(media, "currentTime", {
+    ...current,
+    get() { const h = reels.get(this); return h ? position(this, h) : current.get.call(this); },
+    set(t) {
+      const h = reels.get(this);
+      if (h) { h.pos = Math.min(Math.max(0, Number(t) || 0), this.duration); h.last = now; h.seeking = true; }
+      // our own seek is dropped for this one, so the event at the end is the page's
+      const mine = hushed.get(this), i = mine?.indexOf("seeked") ?? -1;
+      if (i >= 0) mine?.splice(i, 1);
+      current.set.call(this, t);
+    },
+  });
+
   w.__framestrip = {
     records,
     freeze() {
@@ -187,6 +295,7 @@ export function installClock(opts) {
       for (const f of frames.values()) if (f.handle !== undefined) { native.caf(f.handle); f.handle = undefined; }
       frozen = true;
       if (document.documentElement) adopt(false);
+      for (const v of videos()) if (!v.paused && !v.ended && v.readyState > 2) holdVideo(v, { pos: v.currentTime, last: now, told: now }); // one that still loads is held when it plays
       // Frameworks also start animations between steps, from promises and message channels. Without
       // this watch they would run in real time until the next step, and a short one would be over by then.
       const watch = () => { if (frozen) { adopt(true); native.raf(watch); } };
@@ -205,6 +314,9 @@ export function installClock(opts) {
         held.delete(an);
         if (!h.done) native.play.call(an); // from its current position
       }
+      for (const v of reels.keys()) { hush(v, "play", "playing"); native.playVideo.call(v).catch(() => {}); }
+      reels.clear();
+      starting.clear();
     },
     adopt: () => adopt(true),
     /** @param {number} ms */
@@ -226,9 +338,12 @@ export function installClock(opts) {
       const due = [...frames.entries()];
       for (const [id, f] of due) if (frames.delete(id)) call(f.fn, [now]);
       adopt(true);
+      moveVideos();
     },
-    /** A real frame: lets the browser dispatch animation events and promises settle. */
-    settle: () => new Promise((r) => native.raf(() => native.setTimeout(r, 0))),
+    /** A real frame: lets the browser dispatch animation events and promises settle, and shows the videos' new frame. */
+    settle: async () => { await seekVideos(); await new Promise((r) => native.raf(() => native.setTimeout(r, 0))); },
+    /** Videos that could not follow the clock. */
+    videos: () => ({ live: live.size, late: late.size }),
     elapsed: () => now - origin,
     /** Re-bases "0 ms": called right before the action. What is already running keeps its record. */
     mark() {

@@ -12,6 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `framestrip/playwright`: `installFramestrip(page)` and `captureMotion(page, action)` for a page that a Playwright test already has open. The page's clock goes on afterwards.
 - Findings carry `at` (the time window), `selector` and `property`.
 - MCP: `image: false` for a cheap second look, and `detail: "full"`.
+- A `<video>` moves with the page's clock, so every screenshot shows the frame of that moment. It played on in real time before.
 
 ### Changed
 
